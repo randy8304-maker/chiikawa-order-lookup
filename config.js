@@ -1,6 +1,6 @@
-// 留空時只使用「小兔兔」的虛構資料。上線後填入 Apps Script 網頁應用程式的 /exec 網址。
+// 正式查詢一律使用此 /exec 網址；只有明確留空才啟用本機示範資料。
 const ORDER_CONFIG = Object.freeze({
-  apiUrl: "",
+  apiUrl: "https://script.google.com/macros/s/AKfycbwM1bvHFW2Gvo5VDys5wXy-CHXmFuzcUlUiKSt9Y26jFitxDxZ3QfxxNLZRbPyHlKeyrg/exec",
   requireVerification: false,
 });
 

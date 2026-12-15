@@ -1,3 +1,5 @@
+const DEFAULT_SPREADSHEET_ID = "13eC5jaR26uK9ABQut9Ffez-XXi-fQe2_DQggEDVLuG8";
+
 const ORDER_COLUMNS = [
   "buyerId", "verify_code", "month", "status", "name", "quantity",
   "amount", "deposit", "balance", "stage", "tracking",
@@ -27,7 +29,8 @@ function lookup_(id, code) {
     const denied = () => error_("verification_failed", "社團 ID 或驗證碼不符。");
     if (verify && !String(code || "").trim()) return denied();
 
-    const book = SpreadsheetApp.openById(settings.SPREADSHEET_ID);
+    const spreadsheetId = (settings.SPREADSHEET_ID || "").trim() || DEFAULT_SPREADSHEET_ID;
+    const book = SpreadsheetApp.openById(spreadsheetId);
     const sheet = book.getSheetByName("orders");
     if (!sheet) throw new Error("缺少 orders 工作表");
     const [header, ...rows] = sheet.getDataRange().getValues();

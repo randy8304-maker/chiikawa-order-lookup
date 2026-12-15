@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#edf7ef">
+  <title>訂單與物流查詢｜吉伊卡哇代購所</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./config.js" defer></script>
+  <script src="./orders.js" defer></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="bar wrap">
+      <a class="brand" href="./"><span class="brand-mark" aria-hidden="true">✉</span>吉伊卡哇代購所</a>
+      <span class="route" aria-label="日本寄往台灣"><b>JP</b><i></i><span aria-hidden="true">✈</span><i></i><b>TW</b></span>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="hero" aria-labelledby="title">
+      <div class="hero-copy">
+        <h1 id="title">訂單與物流查詢</h1>
+        <p class="intro">從日本到台灣，用社團 ID 找到你的訂單與包裹。</p>
+        <form id="lookup">
+          <label for="buyer">匿名社團 ID</label>
+          <div class="search-row">
+            <input id="buyer" name="buyerId" placeholder="輸入你的社團 ID" autocomplete="off" required>
+            <button class="primary" type="submit"><span class="search-icon" aria-hidden="true"></span>查詢訂單</button>
+          </div>
+          <div id="verification" hidden>
+            <label for="code">第二道驗證碼</label>
+            <input type="password" id="code" name="verification" autocomplete="one-time-code">
+          </div>
+          <button type="button" class="demo" id="demo" hidden>試用範例 ID「小兔兔」</button>
+        </form>
+      </div>
+      <div class="art"><img src="./parcel.webp" alt="" width="600" height="400"></div>
+    </section>
+    <section class="orders" aria-labelledby="orders-title">
+      <div class="section-head"><h2 id="orders-title">我的訂單</h2><span id="owner"></span></div>
+      <div class="filters" role="group" aria-label="訂單狀態">
+        <button type="button" data-filter="open" aria-pressed="true">未完成訂單 <span class="count"></span></button>
+        <button type="button" data-filter="closed" aria-pressed="false">已結案歷史訂單 <span class="count"></span></button>
+      </div>
+      <p id="announcement" class="sr" role="status"></p>
+      <div id="results">
+        <div class="empty"><span class="envelope" aria-hidden="true">✉</span><h3>等待查詢</h3><p>輸入匿名社團 ID，即可查看購買紀錄。</p></div>
+      </div>
+      <noscript>請啟用 JavaScript 以查詢訂單。</noscript>
+    </section>
+  </main>
+  <footer class="wrap">吉伊卡哇代購所 <span aria-hidden="true">·</span> 訂單查詢服務</footer>
+</body>
+</html>

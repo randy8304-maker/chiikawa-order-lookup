@@ -53,6 +53,7 @@ async function fetchOrders(buyerId, verification, signal) {
   if (!response.ok) throw new Error("查詢服務暫時無法使用，請稍後再試。");
   const data = await response.json();
   if (data?.error === "verification_failed") throw new Error("驗證未通過，請確認社團 ID 與驗證碼。");
+  if (data?.error === "service_error") throw new Error("暫時無法讀取訂單，請聯絡代購管理員。");
   if (data?.ok !== true || data.buyerId !== buyerId || !Array.isArray(data.orders) || !data.orders.every(validOrder)) {
     throw new Error("查詢服務回傳的資料格式有誤，請聯絡代購管理員。");
   }

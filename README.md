@@ -1,0 +1,44 @@
+# 吉伊卡哇代購查詢網站
+
+GitHub Pages 提供靜態前端，Google Apps Script 從私人試算表讀取訂單。`config.js` 的 `ORDER_CONFIG.apiUrl` 留空時，網站使用內建的「小兔兔」示範資料。
+
+## 1. 匯入訂單
+
+1. 建立一份私人 Google 試算表。選擇「檔案 → 匯入 → 上傳」，匯入 [orders_template.csv](google-apps-script/orders_template.csv)，將新工作表的分頁名稱改為 `orders`。
+2. 匯入時取消勾選「將文字轉換為數字、日期和公式」，保留前導零與批次月份。日後手動輸入時，將 `buyerId`、`verify_code` 和 `tracking` 欄設為純文字。
+3. 保留第一列英文標題，每列填一個品項。實際買家資料與驗證碼只填在私人試算表；儲存庫中的 CSV 是公開範例。
+
+| 欄位 | 填寫方式 |
+| --- | --- |
+| `buyerId`、`verify_code` | 匿名社團 ID 與驗證碼。驗證預設關閉，關閉時驗證碼可留白。 |
+| `month`、`status` | 開團月份如 `2026-12`。`open` 代表未完成，`closed` 代表已結案。 |
+| `name`、`quantity` | 商品名稱與購買數量，數量為正整數。 |
+| `amount`、`deposit`、`balance` | 該品項總金額、訂金、二次金額。填新台幣非負數，零元填 `0`。 |
+| `stage` | `0` 日本倉庫、`1` 回台運送中、`2` 台灣理貨中、`3` 超商已寄出。 |
+| `tracking` | 台灣超商寄件編號，尚未寄出時可留白。 |
+
+## 2. 部署 Apps Script
+
+1. 在試算表選擇「擴充功能 → Apps Script」，將 [Code.gs](google-apps-script/Code.gs) 的完整內容貼入編輯器並儲存。
+2. 開啟 Apps Script 的「專案設定 → 指令碼屬性」，新增 `SPREADSHEET_ID`。值取自試算表網址中 `/spreadsheets/d/` 與下一個 `/` 之間的字串。
+3. 選擇「部署 → 新增部署作業 → 網頁應用程式」，執行身分選「我」，存取權選允許匿名訪客的「所有人」。以可讀取該試算表的帳號完成授權並複製結尾為 `/exec` 的網址。試算表的共用權限可維持「受限制」。[Google 部署說明](https://developers.google.com/apps-script/guides/web)
+4. 日後修改 `Code.gs`，請從「部署 → 管理部署作業」編輯原部署，選取新版本並部署，以沿用同一個網址。
+
+## 3. 連接網站並試查
+
+將部署網址填入 [config.js](config.js) 的 **`ORDER_CONFIG.apiUrl`**，提交並推送到 `main`。GitHub Pages 部署完成後即可在網站查詢。
+
+```js
+const ORDER_CONFIG = Object.freeze({
+  apiUrl: "https://script.google.com/macros/s/你的部署ID/exec",
+  requireVerification: false,
+});
+```
+
+匯入原始範本後，查「小兔兔」應看到一筆未完成和一筆已結案，查「小八貓」應只看到一筆未完成。也可用 `/exec?id=小兔兔` 測試 GET。網站以 POST 表單送出 `buyerId` 和選填的 `verification`。兩種方式都只回傳該 ID 的公開訂單欄位，錯誤回應的 `orders` 一律是空陣列。
+
+## 啟用第二道驗證（選用）
+
+預設只要知道社團 ID 就能查詢該 ID 的訂單。要啟用驗證，先為同一買家的每筆訂單填入相同的非空白 `verify_code`，再於指令碼屬性新增 `REQUIRE_VERIFICATION` 並填入小寫 `true`，最後將前端 `ORDER_CONFIG.requireVerification` 改為 `true` 並推送。前端開關控制輸入欄，後端開關決定是否准許讀取。
+
+以範本測試時可用 `/exec?id=小兔兔&code=DEMO-RABBIT`。正式驗證碼請透過網站表單送出，以免留在網址紀錄。驗證開啟後，未知 ID、驗證碼錯誤或同一買家的驗證碼不一致，都會收到 `verification_failed`。

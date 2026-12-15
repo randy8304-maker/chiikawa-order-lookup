@@ -1,0 +1,4 @@
+﻿buyerId,verify_code,month,status,name,quantity,amount,deposit,balance,stage,tracking
+小兔兔,DEMO-RABBIT,2026-12,open,吉伊卡哇冬日圍巾吊飾,2,960,400,560,0,
+小兔兔,DEMO-RABBIT,2026-10,closed,吉伊卡哇郵便局明信片組,1,280,100,180,3,DEMO00123456
+小八貓,DEMO-CAT,2026-11,open,烏薩奇迷你收納包,1,520,200,320,2,

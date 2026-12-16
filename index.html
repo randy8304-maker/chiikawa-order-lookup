@@ -40,7 +40,8 @@
     <section class="orders" aria-labelledby="orders-title">
       <div class="section-head"><h2 id="orders-title">我的訂單</h2><span id="owner"></span></div>
       <div class="filters" role="group" aria-label="訂單狀態">
-        <button type="button" data-filter="open" aria-pressed="true">未完成訂單 <span class="count"></span></button>
+        <button type="button" data-filter="all" aria-pressed="true">所有訂單 <span class="count"></span></button>
+        <button type="button" data-filter="open" aria-pressed="false">未完成訂單 <span class="count"></span></button>
         <button type="button" data-filter="closed" aria-pressed="false">已結案歷史訂單 <span class="count"></span></button>
       </div>
       <p id="announcement" class="sr" role="status"></p>

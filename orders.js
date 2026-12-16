@@ -15,7 +15,7 @@ const results = document.querySelector("#results");
 const statusLine = document.querySelector("#announcement");
 const filters = [...document.querySelectorAll("[data-filter]")];
 const currency = new Intl.NumberFormat("zh-TW", { style: "currency", currency: "TWD", currencyDisplay: "code", maximumFractionDigits: 0 });
-let activeFilter = "open";
+let activeFilter = "all";
 let records = [];
 let view = "idle";
 let request;
@@ -120,19 +120,24 @@ function orderCard(row) {
   return card;
 }
 
+function ordersForFilter(filter) {
+  return filter === "all" ? records : records.filter(row => row.status === filter);
+}
+
 function updateFilters() {
   for (const button of filters) {
     const state = button.dataset.filter;
     button.setAttribute("aria-pressed", String(state === activeFilter));
-    button.querySelector(".count").textContent = view === "ready" ? records.filter(r => r.status === state).length : "";
+    button.querySelector(".count").textContent = view === "ready" ? ordersForFilter(state).length : "";
   }
 }
 
 function renderOrders() {
   updateFilters();
   if (view !== "ready") return;
-  const rows = records.filter(row => row.status === activeFilter);
-  statusLine.textContent = (activeFilter === "open" ? "未完成訂單" : "已結案歷史訂單") + "，共 " + rows.length + " 筆。";
+  const rows = ordersForFilter(activeFilter);
+  const selectedButton = filters.find(button => button.dataset.filter === activeFilter);
+  statusLine.textContent = selectedButton.textContent.trim() + " 筆。";
   if (!rows.length) {
     showMessage(records.length ? "此分頁沒有訂單" : "查無購買紀錄", records.length ? "可切換分頁查看其他紀錄。" : "請確認社團 ID 與登記時填寫的一致。");
     return;
@@ -180,7 +185,7 @@ form.addEventListener("submit", async event => {
   const timer = setTimeout(() => current.abort(), 30000);
   records = [];
   view = "loading";
-  activeFilter = "open";
+  activeFilter = "all";
   document.querySelector("#owner").textContent = "";
   updateFilters();
   statusLine.textContent = "查詢中";

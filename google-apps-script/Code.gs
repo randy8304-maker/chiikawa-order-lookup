@@ -16,7 +16,7 @@ function doPost(e) {
 }
 
 function lookup_(id, code) {
-  const buyerId = String(id || "").trim();
+  const buyerId = String(id ?? "").trim();
   if (!buyerId) return error_("missing_id", "請提供匿名社團 ID。");
 
   try {
@@ -27,7 +27,8 @@ function lookup_(id, code) {
     }
     const verify = mode === "true";
     const denied = () => error_("verification_failed", "社團 ID 或驗證碼不符。");
-    if (verify && !String(code || "").trim()) return denied();
+    const verification = String(code ?? "");
+    if (verify && !verification.trim()) return denied();
 
     const spreadsheetId = (settings.SPREADSHEET_ID || "").trim() || DEFAULT_SPREADSHEET_ID;
     const book = SpreadsheetApp.openById(spreadsheetId);
@@ -45,27 +46,26 @@ function lookup_(id, code) {
       col[key] = unique ? index : -1;
     }
 
-    const matches = rows.filter(row => String(row[col.buyerId]).trim() === buyerId);
+    const matches = rows.filter(row => cellText_(row[col.buyerId]).trim() === buyerId);
     // 驗證整組訂單後才回傳；漏填或不一致的驗證碼也會拒絕查詢。
-    if (verify && (!matches.length || !matches.every(row => String(row[col.verify_code] ?? "") === code))) {
+    if (verify && (!matches.length || !matches.every(row => cellText_(row[col.verify_code]) === verification))) {
       return denied();
     }
 
-    const timeZone = book.getSpreadsheetTimeZone();
     const orders = matches.map(row => {
       const quantity = number_(row[col.quantity]);
       const stage = number_(row[col.stage]);
       return {
-        month: normalizeMonth_(row[col.month], timeZone),
+        month: normalizeMonth_(row[col.month]),
         // 只有明確結案的品項才歸入歷史分頁。
-        status: String(row[col.status]).trim().toLowerCase() === "closed" ? "closed" : "open",
-        name: String(row[col.name] ?? "").trim(),
+        status: cellText_(row[col.status]).trim().toLowerCase() === "closed" ? "closed" : "open",
+        name: cellText_(row[col.name]).trim(),
         quantity: Number.isInteger(quantity) && quantity > 0 ? quantity : null,
         amount: number_(row[col.amount]),
         deposit: number_(row[col.deposit]),
         balance: number_(row[col.balance]),
         stage: Number.isInteger(stage) && stage <= 3 ? stage : null,
-        tracking: String(row[col.tracking] ?? "").trim(),
+        tracking: cellText_(row[col.tracking]).trim(),
       };
     });
     return json_({ status: "success", ok: true, buyerId, orders });
@@ -74,20 +74,27 @@ function lookup_(id, code) {
   }
 }
 
-function normalizeMonth_(value, timeZone) {
-  let month = "";
-  if (typeof value === "string") {
-    month = value.trim();
-  } else if (Number.isFinite(value)) {
-    // Sheets 序號以 1899-12-30 為第 0 天，小數是當天的時間。以 UTC 計算日曆月份。
-    const day = new Date(Date.UTC(1899, 11, 30) + Math.floor(value) * 86400000);
-    if (Number.isFinite(day.getTime())) month = day.toISOString().slice(0, 7);
-  } else if (Object.prototype.toString.call(value) === "[object Date]" && Number.isFinite(value.getTime())) {
+function cellText_(value) {
+  if (value instanceof Date || Object.prototype.toString.call(value) === "[object Date]") {
+    if (!Number.isFinite(value.getTime())) return "";
     try {
-      month = Utilities.formatDate(value, timeZone, "yyyy-MM");
+      return Utilities.formatDate(value, "Asia/Taipei", "yyyy-MM");
     } catch {
       return "";
     }
+  }
+  return String(value ?? "");
+}
+
+function normalizeMonth_(value) {
+  let month;
+  if (Number.isFinite(value)) {
+    // Sheets 序號以 1899-12-30 為第 0 天，小數是當天的時間。以 UTC 計算日曆月份。
+    const day = new Date(Date.UTC(1899, 11, 30) + Math.floor(value) * 86400000);
+    if (!Number.isFinite(day.getTime())) return "";
+    month = day.toISOString().slice(0, 7);
+  } else {
+    month = cellText_(value).trim();
   }
   return /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : "";
 }

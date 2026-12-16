@@ -12,9 +12,10 @@ function service(rows, { verify = false, headers = columns } = {}) {
   const sheet = { getDataRange: () => ({ getValues: () => [headers, ...rows] }) };
   const book = {
     getSheetByName: name => name === "orders" ? sheet : null,
-    getSpreadsheetTimeZone: () => "Asia/Taipei",
+    getSpreadsheetTimeZone: () => "Etc/GMT",
   };
   const context = vm.createContext({
+    Date,
     PropertiesService: { getScriptProperties: () => ({
       getProperties: () => ({ REQUIRE_VERIFICATION: String(verify) }),
     }) },
@@ -25,6 +26,7 @@ function service(rows, { verify = false, headers = columns } = {}) {
     },
     Utilities: {
       formatDate(date, timeZone, pattern) {
+        assert.equal(timeZone, "Asia/Taipei");
         assert.equal(pattern, "yyyy-MM");
         const parts = new Intl.DateTimeFormat("en", { timeZone, year: "numeric", month: "2-digit" }).formatToParts(date);
         return parts.find(p => p.type === "year").value + "-" + parts.find(p => p.type === "month").value;
@@ -84,6 +86,37 @@ test("不支援的月份統一回傳空字串", () => {
   const result = post("小白");
   assert.equal(result.ok, true);
   assert.deepEqual(result.orders.map(o => o.month), months.map(() => ""));
+});
+
+test("所有文字欄位的 Date 依台北時區轉換；序號月份同樣正規化", () => {
+  const date = new Date("2026-10-31T16:00:00Z");
+  const otherRealmDate = vm.runInNewContext("new Date('2026-10-31T16:00:00Z')");
+  const { get, post } = service([
+    [date, date, otherRealmDate, date, date, 1, 520, 200, 320, 2, date],
+    ["小八貓", "C", 46327, "open", "收納包", 1, 520, 200, 320, 2, ""],
+  ], { verify: true });
+  for (const lookup of [get, post]) {
+    const result = lookup("2026-11", "2026-11");
+    assert.deepEqual(result.orders, [{ month: "2026-11", status: "open", name: "2026-11",
+      quantity: 1, amount: 520, deposit: 200, balance: 320, stage: 2, tracking: "2026-11" }]);
+    assert.equal(lookup("小八貓", "C").orders[0].month, "2026-11");
+  }
+});
+
+test("數字型買家 ID、驗證碼與寄件編號以字串處理，文字驗證碼仍完整比對", () => {
+  const { get, post } = service([
+    [0, 0, "2026-11", "open", 123, 1, 0, 0, 0, 0, 98765],
+    [123, "0012", "2026-11", "closed", "商品", 1, 0, 0, 0, 3, "00034"],
+  ], { verify: true });
+  for (const lookup of [get, post]) {
+    const result = lookup("0", "0");
+    assert.equal(result.buyerId, "0");
+    assert.equal(result.orders[0].name, "123");
+    assert.equal(result.orders[0].tracking, "98765");
+    assert.equal(lookup(0, 0).ok, true);
+    assert.equal(lookup("123", "0012").orders[0].tracking, "00034");
+    assert.equal(lookup("123", "12").error, "verification_failed");
+  }
 });
 
 test("買家與驗證欄位仍須明確，啟用驗證時僅回傳已驗證買家的訂單", () => {

@@ -170,7 +170,7 @@ form.addEventListener("submit", async event => {
   event.preventDefault();
   const buyerId = buyerInput.value.trim();
   if (!buyerId) {
-    buyerInput.setCustomValidity("請輸入匿名社團 ID。");
+    buyerInput.setCustomValidity("請輸入代購社團ID。");
     buyerInput.reportValidity();
     return;
   }

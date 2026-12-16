@@ -16,8 +16,9 @@ function doPost(e) {
 }
 
 function lookup_(id, code) {
-  const buyerId = String(id ?? "").trim();
-  if (!buyerId) return error_("missing_id", "請提供匿名社團 ID。");
+  const queryId = String(id ?? "");
+  const lookupKey = queryId.trim().toLowerCase();
+  if (!lookupKey) return error_("missing_id", "請提供匿名社團 ID。");
 
   try {
     const settings = PropertiesService.getScriptProperties().getProperties();
@@ -46,7 +47,7 @@ function lookup_(id, code) {
       col[key] = unique ? index : -1;
     }
 
-    const matches = rows.filter(row => cellText_(row[col.buyerId]).trim() === buyerId);
+    const matches = rows.filter(row => cellText_(row[col.buyerId]).trim().toLowerCase() === lookupKey);
     // 驗證整組訂單後才回傳；漏填或不一致的驗證碼也會拒絕查詢。
     if (verify && (!matches.length || !matches.every(row => cellText_(row[col.verify_code]) === verification))) {
       return denied();
@@ -68,6 +69,7 @@ function lookup_(id, code) {
         tracking: cellText_(row[col.tracking]).trim(),
       };
     });
+    const buyerId = matches.length ? cellText_(matches[0][col.buyerId]).trim() : queryId;
     return json_({ status: "success", ok: true, buyerId, orders });
   } catch (err) {
     return error_("service_error", "無法讀取訂單，請聯絡代購管理員檢查試算表與指令碼設定。");

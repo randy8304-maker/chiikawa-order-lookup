@@ -64,6 +64,23 @@ test("三位買家只取得自己的訂單，保留分頁、月份、數字與�
   }
 });
 
+test("買家 ID 忽略頭尾空白與大小寫，回傳第一筆完全命中的原始寫法", () => {
+  const { get, post } = service([
+    ["Kiki2", "", "2026-11", "open", "其他買家"],
+    ["  Kiki ", "", "2026-11", "open", "吊飾"],
+    ["kiKI", "", "2026-10", "closed", "明信片"],
+  ]);
+  for (const lookup of [get, post]) {
+    for (const id of ["kiki", "KIKI", "  KiKi "]) {
+      const result = lookup(id);
+      assert.equal(result.ok, true);
+      assert.equal(result.buyerId, "Kiki");
+      assert.deepEqual(result.orders.map(order => order.name), ["吊飾", "明信片"]);
+    }
+    assert.deepEqual(lookup(" KiK "), { status: "success", ok: true, buyerId: " KiK ", orders: [] });
+  }
+});
+
 test("異常欄位只影響自身，買家名下的其他資料完整保留", () => {
   const invalid = ["小兔兔", "R", "2026-13", "未知", "", 1.5, "待填", 0, -5, 7, ""];
   const other = ["小白", "W", "", "CLOSED", "杯子", true, false, "", null, "在途", 123];

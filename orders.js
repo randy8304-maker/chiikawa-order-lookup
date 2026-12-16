@@ -44,7 +44,7 @@ function validOrder(row) {
 async function fetchOrders(buyerId, verification, signal) {
   if (!ORDER_CONFIG.apiUrl) {
     if (ORDER_CONFIG.requireVerification) throw new Error("請先設定驗證服務，再重新查詢。");
-    return buyerId === "小兔兔" ? SAMPLE_ORDERS : [];
+    return { buyerId, orders: buyerId === "小兔兔" ? SAMPLE_ORDERS : [] };
   }
 
   const body = new URLSearchParams({ buyerId });
@@ -54,10 +54,12 @@ async function fetchOrders(buyerId, verification, signal) {
   const data = await response.json();
   if (data?.error === "verification_failed") throw new Error("驗證未通過，請確認社團 ID 與驗證碼。");
   if (data?.error === "service_error") throw new Error("暫時無法讀取訂單，請聯絡代購管理員。");
-  if (data?.ok !== true || data.buyerId !== buyerId || !Array.isArray(data.orders) || !data.orders.every(validOrder)) {
+  const displayId = typeof data?.buyerId === "string" ? data.buyerId.trim() : "";
+  if (data?.ok !== true || displayId.toLowerCase() !== buyerId.toLowerCase() ||
+      !Array.isArray(data.orders) || !data.orders.every(validOrder)) {
     throw new Error("查詢服務回傳的資料格式有誤，請聯絡代購管理員。");
   }
-  return data.orders;
+  return { buyerId: displayId, orders: data.orders };
 }
 
 function showMessage(title, detail) {
@@ -191,11 +193,11 @@ form.addEventListener("submit", async event => {
   statusLine.textContent = "查詢中";
   showMessage("查詢中", "正在讀取你的購買紀錄。");
   try {
-    const rows = await fetchOrders(buyerId, codeInput.value, current.signal);
+    const result = await fetchOrders(buyerId, codeInput.value, current.signal);
     if (request !== current) return;
-    records = rows;
+    records = result.orders;
     view = "ready";
-    document.querySelector("#owner").textContent = "社團 ID · " + buyerId;
+    document.querySelector("#owner").textContent = "社團 ID · " + result.buyerId;
     renderOrders();
   } catch (error) {
     if (request !== current) return;

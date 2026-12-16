@@ -33,11 +33,11 @@ function element(tag, text, className) {
 }
 
 function validOrder(row) {
-  return row && /^\d{4}-(0[1-9]|1[0-2])$/.test(row.month) &&
-    ["open", "closed"].includes(row.status) && typeof row.name === "string" && row.name.trim() &&
-    Number.isInteger(row.quantity) && row.quantity > 0 &&
-    [row.amount, row.deposit, row.balance].every(n => Number.isFinite(n) && n >= 0) &&
-    Number.isInteger(row.stage) && row.stage >= 0 && row.stage < STAGES.length &&
+  return row && (row.month === "" || /^\d{4}-(0[1-9]|1[0-2])$/.test(row.month)) &&
+    ["open", "closed"].includes(row.status) && typeof row.name === "string" &&
+    (row.quantity === null || (Number.isInteger(row.quantity) && row.quantity > 0)) &&
+    [row.amount, row.deposit, row.balance].every(n => n === null || (Number.isFinite(n) && n >= 0)) &&
+    (row.stage === null || (Number.isInteger(row.stage) && row.stage >= 0 && row.stage < STAGES.length)) &&
     (row.tracking == null || typeof row.tracking === "string");
 }
 
@@ -87,20 +87,14 @@ async function copyTracking(button, tracking) {
 function orderCard(row) {
   const card = element("article", undefined, "card");
   const head = element("div", undefined, "item-head");
-  head.append(element("h4", row.name), element("span", "數量 × " + row.quantity, "qty"));
+  head.append(element("h4", row.name || "商品名稱待補"),
+    element("span", row.quantity === null ? "數量待補" : "數量 × " + row.quantity, "qty"));
   const money = element("dl", undefined, "money");
   for (const [label, value] of [["商品金額", row.amount], ["訂金", row.deposit], ["二次金額", row.balance]]) {
     const pair = element("div");
-    pair.append(element("dt", label), element("dd", currency.format(value)));
+    pair.append(element("dt", label), element("dd", value === null ? "待補" : currency.format(value)));
     money.append(pair);
   }
-  const steps = element("ol", undefined, "steps");
-  steps.setAttribute("aria-label", "物流進度：" + STAGES[row.stage]);
-  STAGES.forEach((label, i) => {
-    const step = element("li", label, i <= row.stage ? "done" : "");
-    if (i === row.stage) step.setAttribute("aria-current", "step");
-    steps.append(step);
-  });
   const tracking = element("div", undefined, "tracking");
   tracking.append(element("span", "超商寄件編號"), element("code", row.tracking || "尚未提供"));
   if (row.tracking) {
@@ -109,7 +103,20 @@ function orderCard(row) {
     button.addEventListener("click", () => copyTracking(button, row.tracking));
     tracking.append(button);
   }
-  card.append(head, money, steps, tracking);
+  card.append(head, money);
+  if (row.stage === null) {
+    card.append(element("p", "物流進度待補"));
+  } else {
+    const steps = element("ol", undefined, "steps");
+    steps.setAttribute("aria-label", "物流進度：" + STAGES[row.stage]);
+    STAGES.forEach((label, i) => {
+      const step = element("li", label, i <= row.stage ? "done" : "");
+      if (i === row.stage) step.setAttribute("aria-current", "step");
+      steps.append(step);
+    });
+    card.append(steps);
+  }
+  card.append(tracking);
   return card;
 }
 
@@ -139,7 +146,8 @@ function renderOrders() {
   for (const month of [...groups.keys()].sort().reverse()) {
     const [year, monthNumber] = month.split("-");
     const section = element("section");
-    section.append(element("h3", year + " 年 " + Number(monthNumber) + " 月開團", "month"));
+    const title = month ? year + " 年 " + Number(monthNumber) + " 月開團" : "開團月份待補";
+    section.append(element("h3", title, "month"));
     for (const row of groups.get(month)) section.append(orderCard(row));
     fragment.append(section);
   }

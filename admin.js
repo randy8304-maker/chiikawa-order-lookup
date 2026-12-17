@@ -253,6 +253,7 @@ if (window.ResizeObserver) {
 function selectTab(button) {
   hidePasswords();
   buyerSuggestions.close();
+  batchSuggestions.close();
   for (const tab of tabs) {
     tab.setAttribute("aria-pressed", String(tab === button));
     document.getElementById(tab.getAttribute("aria-controls")).hidden = tab !== button;
@@ -292,6 +293,11 @@ let draftState;
 let pendingDraftSave;
 let lastDraft;
 const query = document.querySelector("#query-orders");
+const exactBatch = document.querySelector("#exact-batch");
+const batchSuggestions = setupBatchSuggestions(
+  { form: entry, menu: document.querySelector("#entry-batches") },
+  { form: query, menu: document.querySelector("#report-batches"), exact: exactBatch },
+);
 const buyerSuggestions = setupBuyerSuggestions(
   { input: buyerInput, menu: document.querySelector("#buyer-suggestions") },
   {
@@ -311,6 +317,7 @@ function clearReport() {
 
 function selectMode(mode) {
   buyerSuggestions.close();
+  batchSuggestions.close();
   queryMode = mode;
   const buyer = mode === "buyer";
   for (const button of modeButtons) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
@@ -350,7 +357,7 @@ function reportTable(title, labels, rows) {
     values.forEach((value, i) => {
       const cell = line.insertCell();
       cell.dataset.label = labels[i];
-      const content = reportNode("span", value);
+      const content = value instanceof Node ? value : reportNode("span", value);
       if (labels[i] === "狀態") content.className = value === "已結案" ? "closed" : "open";
       cell.append(content);
     });
@@ -359,14 +366,103 @@ function reportTable(title, labels, rows) {
   resultArea.append(card);
 }
 
+const money = value => value == null ? "—" : currency.format(value);
+const batchLabel = o => [o.month || "月份未填", o.batchName].filter(Boolean).join(" · ");
+const statusLabel = o => ({ open: "未完成", closed: "已結案", cancelled: "已取消" })[o.status];
+
+function reportButton(text, action) {
+  const button = reportNode("button", text);
+  button.type = "button";
+  button.className = "copy";
+  button.addEventListener("click", action);
+  return button;
+}
+
+function orderActions(order) {
+  const bar = reportNode("div");
+  bar.className = "order-actions";
+  if (order.status !== "cancelled") {
+    bar.append(reportButton("修改", () => openOrder(order, "update_order")),
+      reportButton("取消", () => openOrder(order, "cancel_order")));
+  }
+  bar.append(reportButton("紀錄", () => openOrder(order, "get_order_history")));
+  return bar;
+}
+
+function orderDetails(title, orders, expanded = false) {
+  const details = reportNode("details");
+  details.className = "panel order-details";
+  details.open = expanded;
+  details.append(reportNode("summary", title + "（" + orders.length + " 筆）"));
+  for (const o of orders) {
+    const line = reportNode("div");
+    const info = reportNode("div");
+    info.append(reportNode("strong", o.buyerId + " · " + (o.name || "未命名商品") + " × " + (o.quantity ?? "—")),
+      reportNode("p", batchLabel(o) + " · " + statusLabel(o)),
+      reportNode("p", "總額 " + money(o.amount) + " · 訂金 " + money(o.deposit) + " · 尾款 " + money(o.balance)));
+    line.append(info, orderActions(o));
+    details.append(line);
+  }
+  resultArea.append(details);
+}
+
+function buyerText({ buyerId, orders, summary }) {
+  const lines = ["Genki 代購｜訂單明細", "社團 ID · " + buyerId];
+  const groups = new Map();
+  for (const order of orders) {
+    const label = batchLabel(order);
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(order);
+  }
+  for (const [label, group] of groups) {
+    lines.push("", "【" + label + "】");
+    for (const o of group) {
+      lines.push("・" + (o.name || "商品名稱待補") + " × " + (o.quantity ?? "待補") + "（" + statusLabel(o) + "）",
+        "  金額 " + money(o.amount) + "｜訂金 " + money(o.deposit) + "｜尾款 " + money(o.balance));
+    }
+  }
+  lines.push("", "共 " + summary.count + " 筆｜總金額 " + money(summary.amount),
+    "訂金合計 " + money(summary.deposit) + "｜尾款合計 " + money(summary.balance),
+    "未結案尾款 " + money(summary.outstanding));
+  if (summary.incomplete) lines.push("部分資料待補，合計僅包含已登記的有效金額。");
+  return lines.join("\n");
+}
+
+function copyBuyerControl(data) {
+  const box = reportNode("div");
+  box.className = "copy-buyer";
+  const notice = reportNode("span");
+  notice.setAttribute("role", "status");
+  const button = reportButton("一鍵複製訂單明細", async () => {
+    if (!adminSession.check()) return;
+    const text = buyerText(data);
+    box.querySelector("textarea")?.remove();
+    try {
+      await navigator.clipboard.writeText(text);
+      notice.textContent = "已複製 " + data.buyerId + " 的訂單明細";
+    } catch {
+      const manual = reportNode("textarea");
+      manual.setAttribute("aria-label", "可手動複製的明細");
+      manual.readOnly = true;
+      manual.rows = 6;
+      manual.value = text;
+      box.append(manual);
+      manual.select();
+      notice.textContent = "瀏覽器未允許複製，請手動複製下方文字。";
+    }
+  });
+  box.append(button, notice);
+  return box;
+}
+
 function renderReport(data) {
-  const { summary, orders, products, buyers } = data;
-  if (!summary.count) {
+  const { summary, orders, products, buyers, cancelled = [] } = data;
+  if (!summary.count && !cancelled.length) {
     message("查無符合條件的訂單，請確認查詢條件。", false, query);
     return;
   }
   const byBuyer = queryMode === "buyer";
-  const money = value => value == null ? "—" : currency.format(value);
+  const manageable = Boolean(orders?.[0]?.orderId);
   const metrics = byBuyer ? [
     ["總訂單筆數", summary.count + " 筆"], ["總金額", money(summary.amount)],
     ["已收訂金", money(summary.deposit)], ["待收尾款", money(summary.outstanding)],
@@ -377,7 +473,7 @@ function renderReport(data) {
   const card = reportNode("section");
   card.className = "panel report-summary";
   card.append(reportNode("h2", byBuyer ? "買家 · " + data.buyerId : "開團統計"));
-  if (!byBuyer) card.append(reportNode("p", data.batches.join("、")));
+  if (!byBuyer && data.batches.length) card.append(reportNode("p", data.batches.join("、")));
   const list = reportNode("dl");
   for (const [label, value] of metrics) {
     const pair = reportNode("div");
@@ -386,16 +482,19 @@ function renderReport(data) {
   }
   card.append(list);
   if (byBuyer) card.append(reportNode("p", "待收尾款只計入未結案訂單。"));
+  if (byBuyer && summary.count) card.append(copyBuyerControl(data));
+  if (cancelled.length) card.append(reportNode("p", "已排除 " + cancelled.length + " 筆取消訂單。"));
+  if (summary.count && !manageable) card.append(reportNode("p", "請更新 Apps Script 部署以啟用修改、取消及操作紀錄。"));
   if (summary.incomplete) card.append(reportNode("p", "部分數量或金額空白或格式異常，統計已略過這些欄位，請核對試算表。"));
   resultArea.append(card);
 
-  if (byBuyer) {
-    reportTable("買家訂單清單", ["開團月份／批次", "商品名稱", "數量", "總金額", "訂金", "尾款", "狀態"],
+  if (byBuyer && summary.count) {
+    reportTable("買家訂單清單", ["開團月份／批次", "商品名稱", "數量", "總金額", "訂金", "尾款", "狀態", ...(manageable ? ["操作"] : [])],
       orders.map(o => [
         [o.month || "月份未填", o.batchName].filter(Boolean).join("\n"), o.name || "未命名商品", o.quantity ?? "—",
-        money(o.amount), money(o.deposit), money(o.balance), o.status === "closed" ? "已結案" : "未完成",
+        money(o.amount), money(o.deposit), money(o.balance), statusLabel(o), ...(manageable ? [orderActions(o)] : []),
       ]));
-  } else {
+  } else if (summary.count) {
     reportTable("商品採購彙總表", ["商品名稱", "總數量", "總金額"],
       products.map(p => [p.name || "未命名商品", p.quantity, money(p.amount)]));
     reportTable("買家訂單明細表", ["買家社團 ID", "商品與數量", "個人小計", "訂金", "尾款"],
@@ -403,7 +502,9 @@ function renderReport(data) {
         b.buyerId, b.items.map(item => (item.name || "未命名商品") + " × " + (item.quantity ?? "—")).join("\n"),
         money(b.amount), money(b.deposit), money(b.balance),
       ]));
+    if (manageable) orderDetails("逐筆管理訂單", orders);
   }
+  if (cancelled.length) orderDetails("已取消的訂單", cancelled, !summary.count);
   message("共查到 " + summary.count + " 筆訂單。", false, query);
 }
 
@@ -647,6 +748,8 @@ function logout(reason = "") {
   session = null;
   supportsBatchName = false;
   buyerSuggestions.reset();
+  batchSuggestions.reset();
+  if (orderDialog.open) orderDialog.close();
   query.reset();
   selectMode("buyer");
   loadAvatar(null);
@@ -683,6 +786,9 @@ async function send(action, fields) {
       data = await response.json();
     }
   } catch {
+    if (action === "update_order" || action === "cancel_order") {
+      throw new Error("未收到更新結果，請先重新查詢並核對操作紀錄。");
+    }
     throw new Error(action === "create_order" ? "未收到登記結果，請先核對試算表再重試。" : "連線失敗，請稍後再試。");
   } finally {
     clearTimeout(timer);
@@ -740,7 +846,9 @@ async function enterWorkspace(data, password) {
   if (session !== owner) return;
   displaySession();
   loadAvatar(data);
-  buyerSuggestions.load(send("get_buyer_suggestions", session));
+  const suggestions = send("get_buyer_suggestions", { ...session, includeBatches: "true" });
+  buyerSuggestions.load(suggestions);
+  batchSuggestions.load(suggestions);
 }
 
 const persistenceWarning = "瀏覽器無法保存工作階段，重新整理後需再次登入。";
@@ -775,15 +883,111 @@ onSubmit(avatarForm, async () => {
   }
 }, saveAvatar);
 
-onSubmit(query, async fields => {
+async function loadReport() {
   buyerSuggestions.close();
+  batchSuggestions.close();
   resultArea.replaceChildren();
   if (!supportsBatchName) throw new Error("請先將 Apps Script 的現有部署更新至支援訂單查詢的新版本，再重新登入。");
-  const filters = queryMode === "buyer" ? { buyerId: fields.buyerId.trim() } :
-    { month: fields.month, batchName: fields.batchName.trim() };
+  const fields = query.elements;
+  const filters = queryMode === "buyer" ? { buyerId: fields.buyerId.value.trim() } :
+    { month: fields.month.value, batchName: fields.batchName.value.trim() };
   if (!Object.values(filters).some(Boolean)) throw new Error("請輸入買家社團 ID，或填寫開團月份或批次名稱。");
+  if (filters.batchName && exactBatch.checked) filters.exactBatch = "true";
   const result = await send("query_orders", { ...session, mode: queryMode, ...filters });
+  if (filters.exactBatch && result.exactBatch !== true) {
+    throw new Error("目前部署尚未支援精準比對，請更新 Apps Script 後再查詢。");
+  }
   renderReport(result);
+}
+onSubmit(query, loadReport);
+
+const orderDialog = document.querySelector("#order-dialog");
+const editor = document.querySelector("#edit-order");
+const historyList = document.querySelector("#history-list");
+let selectedOrder;
+
+function eventTime(value) {
+  const date = new Date(value);
+  return value && Number.isFinite(date.getTime()) ? date.toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) : "";
+}
+
+function renderHistory(order, events) {
+  historyList.replaceChildren();
+  const describe = o => [statusLabel(o), o.name + " × " + (o.quantity ?? "—"), "金額 " + money(o.amount),
+    "訂金 " + money(o.deposit), "尾款 " + money(o.balance), "備註 " + (o.note || "無")].join(" · ");
+  for (const event of events) {
+    const title = event.action === "cancel_order" ? "取消訂單" : "修改訂單";
+    const block = reportNode("div");
+    block.append(reportNode("strong", title + " · " + event.operator + " · " + eventTime(event.at)),
+      reportNode("p", "原本　" + describe(event.before)), reportNode("p", "更新　" + describe(event.after)));
+    if (event.result !== "applied") block.append(reportNode("p", "這次寫入尚未確認，請核對試算表。"));
+    historyList.append(block);
+  }
+  if (order.createdAt) historyList.append(reportNode("p", "新增訂單 · " + order.createdBy + " · " + eventTime(order.createdAt)));
+  else historyList.append(reportNode("p", "此筆為舊訂單，未記錄建立時間。"));
+}
+
+async function openOrder(order, action) {
+  if (!adminSession.check() || busy) return;
+  const history = action === "get_order_history";
+  const cancel = action === "cancel_order";
+  selectedOrder = order;
+  document.querySelector("#dialog-title").textContent = history ? "操作紀錄" : cancel ? "確認取消訂單" : "修改訂單";
+  document.querySelector("#order-context").textContent = [
+    order.buyerId + " · " + batchLabel(order), order.name + " × " + (order.quantity ?? "—") + " · " + money(order.amount) + " · " + statusLabel(order),
+    "訂單編號 " + order.orderId, order.updatedBy && "最後更新 " + order.updatedBy + " · " + eventTime(order.updatedAt),
+  ].filter(Boolean).join("\n");
+  editor.hidden = history;
+  editor.dataset.action = action;
+  document.querySelector("#order-history").hidden = !history;
+  const fields = document.querySelector("#edit-fields");
+  fields.disabled = fields.hidden = cancel || history;
+  document.querySelector("#cancel-warning").hidden = !cancel;
+  editor.querySelector("[type=submit]").textContent = cancel ? "確認取消訂單" : "儲存修改";
+  message("", false, editor);
+  if (!cancel && !history) {
+    for (const key of ["name", "quantity", "amount", "deposit", "note"]) {
+      editor.elements.namedItem(key).value = order[key] ?? "";
+    }
+    updateBalance(editor);
+  }
+  historyList.textContent = history ? "讀取中…" : "";
+  orderDialog.showModal();
+  orderDialog.scrollTop = 0;
+  if (history) {
+    try {
+      const result = await send(action, { ...session, orderId: order.orderId });
+      if (selectedOrder === order) renderHistory(order, result.events);
+    } catch (error) {
+      if (selectedOrder === order) historyList.textContent = error.message;
+    }
+  }
+}
+
+editor.addEventListener("input", () => updateBalance(editor));
+orderDialog.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click", () => orderDialog.close()));
+orderDialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
+orderDialog.addEventListener("close", () => {
+  if (orderDialog.open) return;
+  selectedOrder = null;
+  editor.reset();
+  historyList.replaceChildren();
+  document.querySelector("#order-context").textContent = "";
+});
+
+onSubmit(editor, async fields => {
+  const action = editor.dataset.action;
+  const { orderId, version } = selectedOrder;
+  const result = await send(action, { ...session, ...fields, orderId, version });
+  if (result.orderId !== orderId) throw new Error("無法確認更新結果，請重新查詢。");
+  orderDialog.close();
+  const success = action === "cancel_order" ? "已取消訂單。" : "已儲存修改。";
+  try {
+    await loadReport();
+    message(success, false, query);
+  } catch {
+    if (session) message(success + "請重新查詢最新資料。", true, query);
+  }
 });
 
 onSubmit(entry, async ({ month, batchName }) => {
@@ -814,6 +1018,7 @@ onSubmit(entry, async ({ month, batchName }) => {
   clearReport();
   buyerSuggestions.close();
   buyerSuggestions.record(result.summary);
+  batchSuggestions.record(result.summary);
   showReceipt(result);
 });
 

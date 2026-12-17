@@ -17,7 +17,7 @@ function setupBuyerSuggestions(...fields) {
   const cache = new Map();
   let ranked = [];
   let generation = 0;
-  const pickers = fields.map(field => bindBuyerSuggestions(field, () => ranked));
+  const pickers = fields.map(field => bindSuggestions(field, () => ranked));
 
   function rank() {
     // 前五個位置優先顯示近期買家，其他位置依出現次數排序，同次數以近期優先。
@@ -74,7 +74,49 @@ function setupBuyerSuggestions(...fields) {
   return { load, record, close, reset };
 }
 
-function bindBuyerSuggestions({ input, menu, onSelect }, getRanked) {
+function setupBatchSuggestions(...fields) {
+  let recent = [];
+  let generation = 0;
+  const pickers = fields.map(({ form, menu, exact }) => {
+    const { month, batchName: input } = form.elements;
+    return bindSuggestions({
+      input, menu, batch: true,
+      onSelect(option) {
+        month.value = option.month;
+        if (exact) exact.checked = true;
+        // 兩欄都帶入後才儲存草稿或清除過期的查詢結果。
+        month.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+    }, () => recent.filter(item => !exact || !month.value || month.value === item.month));
+  });
+  function merge(batches) {
+    const seen = new Set();
+    recent = batches.filter(b => b.month && b.batchName).map(b => ({
+      month: b.month, batchName: b.batchName, key: b.batchName.toLowerCase(),
+    })).filter(b => {
+      const id = b.month + ":" + b.key;
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    for (const picker of pickers) picker.refreshIfOpen();
+  }
+  function close() { for (const picker of pickers) picker.close(); }
+  return {
+    close,
+    reset() { generation++; close(); recent = []; },
+    record({ month, batchName }) { if (batchName) merge([{ month, batchName }, ...recent]); },
+    async load(request) {
+      const token = ++generation;
+      try {
+        const { batches } = await request;
+        if (generation === token && Array.isArray(batches)) merge([...recent, ...batches]);
+      } catch { /* 建議清單載入失敗時保留手動輸入 */ }
+    },
+  };
+}
+
+function bindSuggestions({ input, menu, onSelect, batch = false }, getRanked) {
   const single = input.tagName === "INPUT";
   let matches = [];
   let active = -1;
@@ -115,9 +157,9 @@ function bindBuyerSuggestions({ input, menu, onSelect }, getRanked) {
       option.setAttribute("aria-setsize", matches.length);
       option.setAttribute("aria-posinset", i + 1);
       const name = document.createElement("span");
-      name.textContent = buyer.buyerId;
+      name.textContent = batch ? buyer.batchName : buyer.buyerId;
       const count = document.createElement("small");
-      count.textContent = buyer.count + " 筆";
+      count.textContent = batch ? buyer.month : buyer.count + " 筆";
       option.append(name, count);
       fragment.append(option);
     }
@@ -134,7 +176,7 @@ function bindBuyerSuggestions({ input, menu, onSelect }, getRanked) {
     const contains = [];
     for (const buyer of getRanked()) {
       if (selected?.has(buyer.key)) continue;
-      if (single && buyer.key === key) matches.unshift(buyer);
+      if (single && !batch && buyer.key === key) matches.unshift(buyer);
       else if (buyer.key.startsWith(key)) matches.push(buyer);
       else if (buyer.key.includes(key)) contains.push(buyer);
       if (!key && matches.length === 10) break;
@@ -151,9 +193,9 @@ function bindBuyerSuggestions({ input, menu, onSelect }, getRanked) {
     const buyer = matches[index];
     if (!buyer) return;
     if (single) {
-      input.value = buyer.buyerId;
+      input.value = batch ? buyer.batchName : buyer.buyerId;
       close();
-      onSelect();
+      onSelect(buyer);
       return;
     }
     const { start, end } = segment();
@@ -208,7 +250,7 @@ function bindBuyerSuggestions({ input, menu, onSelect }, getRanked) {
       return;
     }
     if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
-    if (event.key === "Enter" && matches.length && (single || active >= 0)) {
+    if (event.key === "Enter" && matches.length && ((single && !batch) || active >= 0)) {
       event.preventDefault();
       choose(active < 0 ? 0 : active);
     } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && matches.length) {

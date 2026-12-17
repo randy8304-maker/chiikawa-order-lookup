@@ -26,7 +26,8 @@ test("首次管理請求建立兩組帳號，大小寫不影響登入，密碼�
 
 test("管理操作均拒絕密碼錯誤，管理員與訂單資料完整", () => {
   const { post, sheets } = fixture();
-  for (const action of ["admin_login", "create_order", "query_orders", "get_buyer_suggestions", "change_password", "add_admin", "save_avatar"]) {
+  for (const action of ["admin_login", "create_order", "query_orders", "get_buyer_suggestions", "change_password", "add_admin", "save_avatar",
+    "update_order", "cancel_order", "get_order_history"]) {
     const result = post({ ...order, action, password: "wrong", oldPassword: "wrong", newPassword: "new", newUsername: "New" });
     assert.equal(result.error, "invalid_credentials");
   }
@@ -41,12 +42,103 @@ test("新增訂單依指定 11 欄寫入，保留 ID、純文字月份，重算�
   assert.equal(saved.createdCount, 1);
   assert.deepEqual(saved.summary.buyerIds, ["007"]);
   assert.equal(saved.order.balance, 400.2);
-  assert.deepEqual(sheets.orders.rows[1], ["007", "", "2026-11", "open", order.name, 2, 560.3, 160.1, 400.2, 0, ""]);
+  assert.deepEqual(sheets.orders.rows[1].slice(0, 11), ["007", "", "2026-11", "open", order.name, 2, 560.3, 160.1, 400.2, 0, ""]);
   assert.equal(sheets.orders.formats.get("2,3"), "@");
   assert.deepEqual(post(order), saved);
   assert.equal(post({ buyerId: "007" }).orders.length, 1);
   assert.equal(post({ ...order, requestId: "next" }).ok, true);
   assert.equal(sheets.orders.rows.length, 3);
+});
+
+test("舊訂單補編號、排序後修改、衝突保護、取消與操作紀錄", () => {
+  const { post, sheets } = fixture();
+  const sheet = sheets.orders;
+  sheet.rows[0].push("內部欄位", "batchName");
+  sheet.rows.push(["May", "private-code", "2026-10", "open", "吊飾", 1, 300, 80, 220, 2, "track", "自訂", "秋季"]);
+  sheet.rows.push(["Amy", "", "2026-10", "closed", "玩偶", 1, 500, 50, 450, 3, "", "", "秋季"]);
+  const find = () => post({ ...query, mode: "buyer", buyerId: "may" });
+  const first = find().orders[0];
+  assert.ok(first.orderId && first.version);
+  [sheet.rows[1], sheet.rows[2]] = [sheet.rows[2], sheet.rows[1]];
+  const edit = { ...login, username: "harrison", action: "update_order", orderId: first.orderId,
+    version: first.version, name: "吊飾新版", quantity: "3", amount: "700.25", deposit: "120.10", balance: "1", note: "管理備註" };
+  for (const invalid of [{ quantity: "0" }, { name: "=1+1" }, { note: " =1" }, { deposit: 777 },
+    { quantity: undefined }, { amount: undefined }, { deposit: undefined }]) {
+    assert.equal(post({ ...edit, ...invalid }).error, "invalid_order");
+  }
+  assert.equal(post({ ...edit, orderId: "missing" }).error, "order_missing");
+  assert.equal(post({ ...edit, password: "bad" }).error, "invalid_credentials");
+  assert.equal(sheets.order_logs, undefined);
+  assert.equal(post(edit).ok, true);
+  assert.equal(post(edit).error, "conflict");
+  assert.equal(sheet.rows[1][4], "玩偶");
+  assert.deepEqual(sheet.rows[2].slice(0, 13), ["May", "private-code", "2026-10", "open", "吊飾新版", 3,
+    700.25, 120.1, 580.15, 2, "track", "自訂", "秋季"]);
+  const updated = find().orders[0];
+  assert.equal(updated.note, edit.note);
+  assert.equal(updated.updatedBy, "Harrison");
+  assert.ok(Date.parse(updated.updatedAt));
+  assert.equal(updated.orderId, first.orderId);
+  const pub = post({ buyerId: "May" });
+  assert.equal(pub.orders[0].balance, 580.15);
+  assert.doesNotMatch(JSON.stringify(pub), /管理備註|updatedBy|orderId|version|private-code/);
+  const cancel = { ...login, action: "cancel_order", orderId: updated.orderId, version: updated.version };
+  assert.equal(post({ ...cancel, version: first.version }).error, "conflict");
+  assert.equal(post(cancel).ok, true);
+  assert.equal(post(cancel).error, "cancelled");
+  assert.equal(sheet.rows.length, 3);
+  assert.equal(sheet.rows[2][3], "cancelled");
+  assert.equal(find().summary.count, 0);
+  assert.equal(find().cancelled[0].note, edit.note);
+  assert.equal(find().summary.outstanding, 0);
+  assert.deepEqual(post({ buyerId: "May" }).orders, []);
+  const group = post({ ...query, month: "2026-10" });
+  assert.deepEqual(group.summary, { count: 1, amount: 500, deposit: 50, balance: 450, incomplete: false, buyerCount: 1, quantity: 1 });
+  assert.equal(group.buyers[0].buyerId, "Amy");
+  assert.deepEqual(group.products.map(p => p.name), ["玩偶"]);
+  const log = post({ ...cancel, action: "get_order_history" }).events;
+  assert.deepEqual(log.map(e => [e.action, e.operator, e.result]), [
+    ["cancel_order", "kiki", "applied"], ["update_order", "Harrison", "applied"],
+  ]);
+  assert.equal(log[0].after.status, "cancelled");
+  assert.equal(log[1].before.amount, 300);
+  assert.equal(log[1].after.note, edit.note);
+  assert.doesNotMatch(JSON.stringify(log), /private-code|track|自訂|password/);
+});
+
+test("近期批次依最後登記排序，精準比對不混入追加團或跨月同名團", () => {
+  const { post } = fixture();
+  const batches = [["2026-10", "秋季"], ["2026-11", "秋季"], ["2026-11", "秋季追加"], ["2026-11", "秋季"]];
+  batches.forEach(([month, batchName], i) => {
+    assert.equal(post({ ...order, month, batchName, requestId: "r" + i }).ok, true);
+  });
+  const choices = post({ ...login, action: "get_buyer_suggestions", includeBatches: "true" });
+  assert.deepEqual(choices.batches, [
+    { month: "2026-11", batchName: "秋季" }, { month: "2026-11", batchName: "秋季追加" },
+    { month: "2026-10", batchName: "秋季" },
+  ]);
+  const filter = { ...query, batchName: "秋季" };
+  assert.equal(post(filter).summary.count, 4);
+  assert.equal(post({ ...filter, exactBatch: "true" }).summary.count, 3);
+  const result = post({ ...filter, exactBatch: "true", month: "2026-11" });
+  assert.equal(result.summary.count, 2);
+  assert.equal(result.orders[0].createdBy, "kiki");
+  assert.ok(Date.parse(result.orders[0].createdAt));
+  assert.notEqual(result.orders[0].orderId, result.orders[1].orderId);
+});
+
+test("拒絕重複訂單編號與不相容的紀錄表，保留既有資料", () => {
+  const { post, sheets } = fixture();
+  post(order);
+  const find = () => post({ ...query, month: order.month });
+  const first = find().orders[0];
+  const cancel = { ...login, action: "cancel_order", orderId: first.orderId, version: first.version };
+  sheets.orders.rows.push([...sheets.orders.rows[1]]);
+  assert.equal(post(cancel).error, "order_schema");
+  sheets.orders.rows.pop();
+  sheets.order_logs = sheets.admins;
+  assert.equal(post(cancel).error, "log_schema");
+  assert.equal(find().orders[0].status, "open");
 });
 
 test("錯誤金額、數量、月份、公式、缺欄與錯置表頭均不寫入", () => {
@@ -160,10 +252,11 @@ test("3 位買家 × 2 樣商品只寫入一次 6 列，月份整批設為文字
   assert.deepEqual(result.summary.buyerIds, ["Alice", "小白", "007"]);
   assert.equal(result.summary.items[0].balance, 300.2);
   assert.deepEqual(post(batch), result);
-  assert.deepEqual(sheets.orders.writes, [[1, 12, 1, 1], [2, 1, 6, 11]]);
+  assert.deepEqual(sheets.orders.writes, [[1, 12, 1, 7], [2, 1, 6, 18]]);
+  assert.equal(new Set(sheets.orders.rows.slice(1).map(row => row[12])).size, 6);
   assert.equal(sheets.orders.rows[0][11], "batchName");
   assert.deepEqual(sheets.orders.formatCalls.filter(call => call[1] === 3), [[2, 3, 6, 1, "@"]]);
-  assert.deepEqual(sheets.orders.rows.slice(1), ["Alice", "小白", "007"].flatMap(id => [
+  assert.deepEqual(sheets.orders.rows.slice(1).map(row => row.slice(0, 11)), ["Alice", "小白", "007"].flatMap(id => [
     [id, "", batch.month, "open", "吊飾", 2, 320.3, 20.1, 300.2, 0, ""],
     [id, "", batch.month, "open", "玩偶", 1, 200, 0, 200, 0, ""],
   ]));
@@ -217,15 +310,15 @@ test("未授權或空白查詢不回傳任何訂單，買家查詢不外洩驗�
   assert.equal(post({ ...params, buyerId: "無人" }).summary.count, 0);
 });
 
-test("傳統 11 欄舊訂單可用月份查詢，日期序號與文字同月，查詢不改表頭", () => {
+test("傳統 11 欄舊訂單可用月份查詢，日期序號與文字同月，首次查詢只補一次編號", () => {
   const { post, sheets } = fixture();
   const serial = (Date.UTC(2026, 11, 1) - Date.UTC(1899, 11, 30)) / 86400000;
   sheets.orders.rows.push(["A", "", serial, "open", "吊飾", 1, 10, 0, 10, 0, ""]);
   sheets.orders.rows.push(["B", "", "2026-12", "open", "吊飾", 2, 30, 10, 20, 0, ""]);
   assert.equal(post({ ...query, month: "2026-12" }).summary.quantity, 3);
   assert.equal(post({ ...query, batchName: "舊團" }).summary.count, 0);
-  assert.equal(sheets.orders.rows[0].length, 11);
-  assert.deepEqual(sheets.orders.writes, []);
+  assert.equal(sheets.orders.rows[0][12], "orderId");
+  assert.deepEqual(sheets.orders.writes, [[1, 12, 1, 7], [2, 13, 2, 1]]);
 });
 
 test("保留其他欄位，跨買家同品項加總，批次和月份可交集篩選，買家忽略大小寫去重", () => {
@@ -238,8 +331,8 @@ test("保留其他欄位，跨買家同品項加總，批次和月份可交集�
   assert.equal(result.summary.batchName, "12/18 吉伊卡哇");
   assert.deepEqual(post(named), result);
   assert.equal(sheet.rows[1][11], "原始內容");
-  assert.deepEqual(sheet.rows[0].slice(11), ["原備註", "batchName"]);
-  assert.deepEqual(sheet.writes, [[1, 13, 1, 1], [3, 1, 6, 13]]);
+  assert.deepEqual(sheet.rows[0].slice(11), ["原備註", "batchName", "orderId", "createdAt", "createdBy", "updatedAt", "updatedBy", "adminNote"]);
+  assert.deepEqual(sheet.writes, [[1, 13, 1, 7], [2, 14, 1, 1], [3, 1, 6, 19]]);
   assert.equal(sheet.formats.get("8,13"), "@");
   assert.equal(post({ ...order, buyerId: "alice", month: "2026-12", name: "吊飾", batchName: named.batchName }).ok, true);
   assert.equal(post({ ...order, month: "2025-12", batchName: named.batchName }).ok, true);

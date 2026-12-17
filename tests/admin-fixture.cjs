@@ -7,17 +7,21 @@ const assert = require("node:assert/strict");
 function makeSheet(rows = []) {
   const formats = new Map();
   const reads = [], writes = [], formatCalls = [];
-  let maxRows = 5;
+  let maxRows = 5, maxColumns = 26;
   return {
     rows,
     formats,
     reads, writes, formatCalls,
-    getMaxRows: () => maxRows,
+    getMaxRows: () => Math.max(maxRows, rows.length),
     getLastColumn: () => Math.max(0, ...rows.map(row => row.length)),
-    getMaxColumns: () => 26,
+    getMaxColumns: () => maxColumns,
+    insertColumnsAfter(column, count) {
+      assert.equal(column, maxColumns);
+      maxColumns += count;
+    },
     insertRowsAfter(row, count) {
-      assert.equal(row, maxRows);
-      maxRows += count;
+      assert.equal(row, Math.max(maxRows, rows.length));
+      maxRows = row + count;
     },
     getLastRow: () => rows.length,
     getDataRange: () => ({ getValues: () => rows.map(row => [...row]) }),
@@ -32,9 +36,11 @@ function makeSheet(rows = []) {
           for (let i = 0; i < height; i++) {
             for (let j = 0; j < width; j++) formats.set([row + i, column + j].join(","), format);
           }
+          return this;
         },
         setValues(values) {
-          assert.ok(row + height - 1 <= maxRows);
+          assert.ok(row + height - 1 <= Math.max(maxRows, rows.length));
+          assert.ok(column + width - 1 <= maxColumns);
           writes.push([row, column, height, width]);
           assert.equal(values.length, height);
           values.forEach((cells, i) => {

@@ -302,6 +302,105 @@ async function checkOrderReports(page, requests) {
   await tab("settings");
 }
 
+async function checkOrderTools(page) {
+  const tab = id => page.click('.tabs [aria-controls="' + id + '"]');
+  const search = () => page.click("#query-orders [type=submit]");
+  const submit = () => page.click("#edit-order [type=submit]");
+  const batch = "12/18 吉伊卡哇";
+  const picker = page.locator("#create-order [name=batchName]");
+  const result = page.locator("#report-result");
+  const dialog = page.locator("#order-dialog");
+  await tab("entry");
+  await picker.fill(batch + " 追加");
+  await page.fill("#buyer-ids", "新客");
+  await page.fill("#items [name=name]", "追加商品");
+  await page.click("#create-order [type=submit]");
+  await page.waitForSelector("#receipt");
+  await page.click("#next");
+  await page.fill("#create-order [name=month]", "2025-03");
+  await picker.fill("");
+  const choices = page.locator("#entry-batches li span");
+  assert.deepEqual(await choices.allTextContents(), [batch + " 追加", batch]);
+  await picker.press("ArrowDown");
+  await picker.press("ArrowDown");
+  await picker.press("Enter");
+  assert.equal(await picker.inputValue(), batch);
+  assert.equal(await page.inputValue("#create-order [name=month]"), "2026-12");
+  await page.waitForSelector('#draft-status:text("已加密儲存")');
+  await tab("reports");
+  await page.click('[data-mode="batch"]');
+  await page.fill("#batch-filter [name=month]", "");
+  await page.fill("#batch-filter [name=batchName]", "吉伊");
+  await page.locator("#report-batches").getByText(batch, { exact: true }).click();
+  assert.equal(await page.inputValue("#batch-filter [name=month]"), "2026-12");
+  assert.ok(await page.isChecked("#exact-batch"));
+  await search();
+  await page.waitForSelector(".order-details");
+  assert.doesNotMatch(await result.textContent(), /追加商品/);
+  await page.uncheck("#exact-batch");
+  await search();
+  await page.waitForSelector('.order-details:has-text("追加商品")', { state: "attached" });
+  await result.locator("summary").first().click();
+  await result.locator(".order-details").getByRole("button", { name: "修改", exact: true }).first().click();
+  await dialog.waitFor();
+  assert.match(await dialog.textContent(), /Alice/);
+  await page.fill("#edit-fields [name=name]", "限定粉色吊飾");
+  await page.fill("#edit-fields [name=quantity]", "4");
+  await page.fill("#edit-fields [name=amount]", "620");
+  await page.fill("#edit-fields [name=deposit]", "660");
+  assert.equal(await page.locator("#edit-fields [name=deposit]").evaluate(el => el.validity.valid), false);
+  await page.fill("#edit-fields [name=deposit]", "120");
+  await page.fill("#edit-fields [name=note]", "內部備註不可傳給買家");
+  assert.match(await page.textContent("#edit-fields output"), /500/);
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 740 });
+    assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+  }
+  await submit();
+  await page.waitForSelector('#query-orders .notice:text("已儲存修改")');
+  assert.match(await result.textContent(), /限定粉色吊飾/);
+  await page.click('[data-mode="buyer"]');
+  await page.fill("#buyer-filter input", "alice");
+  await search();
+  await page.waitForSelector(".copy-buyer");
+  for (const width of [320, 375, 761, 960, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), width + "px buyer actions");
+  }
+  const row = result.locator("tbody tr").filter({ hasText: "小八貓玩偶" });
+  await row.getByText("取消", { exact: true }).click();
+  await page.click("#edit-order [data-close]");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await row.count(), 1);
+  await row.getByText("取消", { exact: true }).click();
+  await submit();
+  await page.waitForSelector('#query-orders .notice:text("已取消訂單")');
+  assert.equal(await row.count(), 0);
+  assert.match(await page.textContent(".report-summary"), /620.*120.*500/);
+  await result.locator(".order-details summary").click();
+  assert.equal(await result.locator(".order-details button").count(), 1);
+  await result.locator(".order-details button").click();
+  await page.waitForSelector('#history-list strong:text("取消訂單")');
+  await page.click("#order-history [data-close]");
+  await result.locator("tbody").getByText("紀錄").click();
+  await page.waitForSelector('#history-list strong:text("修改訂單")');
+  assert.match(await page.textContent("#history-list"), /內部備註不可傳給買家/);
+  await page.keyboard.press("Escape");
+
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    configurable: true, value: { writeText: async text => { window.copied = text; } },
+  }));
+  await page.click(".copy-buyer button");
+  await page.waitForSelector('.copy-buyer [role=status]:text("已複製")');
+  const copied = await page.evaluate(() => window.copied);
+  assert.match(copied, /Alice[\s\S]*限定粉色吊飾 × 4[\s\S]*620.*120.*500/);
+  assert.doesNotMatch(copied, /內部備註|玩偶|小白|追加商品|kiki|orderId/);
+  await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error("denied"); }; });
+  await page.click(".copy-buyer button");
+  assert.equal(await page.inputValue(".copy-buyer textarea"), copied);
+  await tab("settings");
+}
+
 async function checkPasswordToggles(page, ids) {
   const submitCount = () => page.evaluate(() => window.eyeTestSubmits);
   await page.evaluate(() => {
@@ -538,7 +637,9 @@ async function checkDrafts(page, post, orders) {
   await second.goto(page.url());
   await second.fill("#items [name=name]", "另一分頁修改的商品 B");
   await waitSaved(second);
-  const newer = await draft("harrison");
+  // 等第二分頁的加密結果同步到第一分頁後再送單，避免拿到舊密文。
+  const newer = await second.evaluate(() => JSON.parse(localStorage.getItem("genki.admin.orderDraft.harrison")));
+  await page.waitForFunction(record => localStorage.getItem("genki.admin.orderDraft.harrison") === JSON.stringify(record), newer);
   await page.click(submit);
   await page.waitForSelector("#receipt");
   assert.deepEqual(await draft("harrison"), newer);
@@ -741,6 +842,7 @@ async function check(browser) {
   await checkOrderReports(page, buyerQueries);
   assert.deepEqual(buyerQueries, ["Mika", "Kuma", "Alice", "ALICE"]);
   assert.equal(suggestionRequests, 1);
+  await checkOrderTools(page);
   const firstPassword = await checkEncryption(page, "kiki", "0000");
   assert.equal(await page.locator("#save-avatar").evaluate(b => b.type === "button" && !b.form), true);
   await page.evaluate(() => {
@@ -849,6 +951,7 @@ async function check(browser) {
   await checkDrafts(page, post, sheets.orders);
   await checkSession(page);
   assert.deepEqual(errors, []);
+  console.log("PASS batch picker, exact/fuzzy reports, edit, cancellation, audit history, clipboard and fallback");
   console.log("PASS encrypted per-admin drafts, migration, tamper detection, F5, edits, retry and cleanup");
   console.log("PASS five password toggles, keyboard, responsive layout, masking and no accidental form submission");
   console.log("PASS AES-GCM, legacy migration, tamper detection, password rotation and independent session expiry");

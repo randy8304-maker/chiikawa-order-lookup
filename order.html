@@ -9,11 +9,11 @@
   <title>Genki 登單系統</title>
   <link rel="icon" type="image/jpeg" href="./genki-logo.jpg">
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./admin.css?v=order-draft-1">
+  <link rel="stylesheet" href="./admin.css?v=order-tools-1">
   <script defer src="./config.js"></script>
-  <script defer src="./buyer-suggestions.js?v=buyer-suggestions-2"></script>
+  <script defer src="./buyer-suggestions.js?v=order-tools-1"></script>
   <script defer src="./admin-session.js?v=encrypted-draft-1"></script>
-  <script defer src="./admin.js?v=encrypted-draft-1"></script>
+  <script defer src="./admin.js?v=order-tools-1"></script>
 </head>
 <body>
   <header class="mast">
@@ -88,7 +88,11 @@
             </div>
             <div class="batch-fields">
               <label>開團月份<input name="month" type="month" required pattern="[0-9]{4}-(0[1-9]|1[0-2])" placeholder="YYYY-MM"></label>
-              <label>開團名稱／批次（選填）<input name="batchName" placeholder="例如 12/18 吉伊卡哇"></label>
+              <div class="buyer-picker">
+                <label>開團名稱／批次（選填）<input name="batchName" placeholder="選擇近期批次或輸入新名稱"
+                  autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="entry-batches"></label>
+                <ul id="entry-batches" class="buyer-suggestions" role="listbox" aria-label="最近開團批次" hidden></ul>
+              </div>
             </div>
           </div>
           <div class="products">
@@ -142,11 +146,18 @@
               </div>
               <div id="batch-filter" hidden>
                 <label>開團月份<input type="month" name="month" placeholder="YYYY-MM" pattern="[0-9]{4}-(0[1-9]|1[0-2])"></label>
-                <label>開團名稱／批次<input name="batchName" placeholder="輸入批次關鍵字"></label>
+                <div class="buyer-picker">
+                  <label>開團名稱／批次<input name="batchName" placeholder="選擇批次或輸入關鍵字"
+                    autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="report-batches"></label>
+                  <ul id="report-batches" class="buyer-suggestions" role="listbox" aria-label="篩選開團批次" hidden></ul>
+                </div>
               </div>
               <button class="primary" type="submit">查詢訂單</button>
             </div>
-            <p class="filter-note" hidden>月份和批次可擇一填寫。兩者都填時，只統計同時符合的訂單。</p>
+            <div class="filter-note" hidden>
+              <label class="check"><input type="checkbox" id="exact-batch">只查完整批次名稱</label>
+              <p>選取批次會帶入月份並開啟精準比對。取消勾選可查關鍵字，也可只填月份。</p>
+            </div>
             <p class="notice" role="status"></p>
           </form>
         </div>
@@ -209,6 +220,32 @@
         </section>
       </section>
     </section>
+    <dialog id="order-dialog" class="panel" aria-labelledby="dialog-title">
+      <h2 id="dialog-title"></h2>
+      <p id="order-context"></p>
+      <form id="edit-order" method="post" autocomplete="off">
+        <fieldset id="edit-fields">
+          <label>商品名稱<input name="name" required maxlength="500"></label>
+          <div class="edit-grid">
+            <label>數量<input name="quantity" type="number" required min="1" inputmode="numeric"></label>
+            <label>商品總金額<input name="amount" type="number" min="0" step="0.01" required inputmode="decimal"></label>
+            <label>訂金<input name="deposit" type="number" min="0" step="0.01" required inputmode="decimal"></label>
+            <div class="balance">尾款<output aria-live="polite"></output></div>
+          </div>
+          <label>內部備註<textarea name="note" rows="2" maxlength="500" placeholder="僅管理員可見"></textarea></label>
+        </fieldset>
+        <p id="cancel-warning" hidden>取消後將保留紀錄，但不再計入統計或顯示於客人查詢頁。此操作無法在後台復原。</p>
+        <div class="dialog-actions">
+          <button class="copy" type="button" data-close>返回</button>
+          <button class="primary" type="submit">儲存修改</button>
+        </div>
+        <p class="notice" role="status"></p>
+      </form>
+      <section id="order-history" hidden>
+        <div id="history-list"></div>
+        <button class="copy" type="button" data-close>關閉</button>
+      </section>
+    </dialog>
     <p id="feedback" role="status" aria-live="polite"></p>
     <noscript>請啟用 JavaScript 後登入。</noscript>
   </main>

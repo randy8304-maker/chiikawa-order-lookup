@@ -16,9 +16,12 @@ function doPost(e) {
   return lookup_(params.buyerId, params.verification);
 }
 
+function spreadsheetId_(settings) {
+  return (settings.SPREADSHEET_ID || "").trim() || DEFAULT_SPREADSHEET_ID;
+}
+
 function orderBook_(settings) {
-  const spreadsheetId = (settings.SPREADSHEET_ID || "").trim() || DEFAULT_SPREADSHEET_ID;
-  return SpreadsheetApp.openById(spreadsheetId);
+  return SpreadsheetApp.openById(spreadsheetId_(settings));
 }
 
 function lookup_(id, code) {
@@ -138,26 +141,25 @@ function adminRow_(username, password, createdAt) {
 }
 
 // 僅在持有指令碼鎖時初始化。可在首次啟用前以指令碼屬性指定私人初始密碼。
-function initializeAdmins_(book, settings) {
-  const sheet = book.getSheetByName("admins") || book.insertSheet("admins");
-  if (sheet.getLastRow() === 0) {
+function initializeAdmins_(sheet, settings, lastRow) {
+  if (lastRow === 0) {
     sheet.getRange(2, 1, 2, 3).setNumberFormat("@");
     sheet.getRange(1, 1, 3, ADMIN_COLUMNS.length).setValues([
       ADMIN_COLUMNS,
       adminRow_("kiki", settings.INITIAL_KIKI_PASSWORD || "0000"),
       adminRow_("Harrison", settings.INITIAL_HARRISON_PASSWORD || "0000"),
     ]);
+    SpreadsheetApp.flush();
   }
-  return sheet;
+  const header = sheet.getRange(1, 1, 1, 6).getValues()[0];
+  return ADMIN_COLUMNS.every((name, index) => header[index] === name);
 }
 
 function adminRequest_(params) {
   const lock = LockService.getScriptLock();
   try {
     if (!lock.tryLock(10000)) return error_("busy", "系統忙碌中，請稍後再試。");
-    const result = handleAdmin_(params);
-    SpreadsheetApp.flush();
-    return result;
+    return handleAdmin_(params);
   } catch (err) {
     return error_("service_error", "管理服務暫時無法使用，請檢查試算表與部署設定。");
   } finally {
@@ -176,11 +178,31 @@ function handleAdmin_(params) {
   if (!key || !password) return denied();
 
   const settings = PropertiesService.getScriptProperties().getProperties();
-  const book = orderBook_(settings);
-  const sheet = initializeAdmins_(book, settings);
-  const [header, ...admins] = sheet.getDataRange().getValues();
-  if (!ADMIN_COLUMNS.every((name, index) => header[index] === name)) {
-    return error_("admin_schema", "請檢查 admins 的欄位順序。");
+  const cache = CacheService.getScriptCache();
+  const listKey = "admins:v1:" + spreadsheetId_(settings);
+  const readyKey = listKey + ":ready";
+  // 修改帳號時直接讀取最新列序與建立時間，避免用快取的列號覆寫其他帳號。
+  const editing = action === "change_password" || action === "add_admin";
+  const cached = !editing && cache.get(listKey);
+  let book, sheet, admins;
+  if (cached) {
+    admins = JSON.parse(cached);
+  } else {
+    book = orderBook_(settings);
+    sheet = book.getSheetByName("admins") || book.insertSheet("admins");
+    let lastRow = sheet.getLastRow();
+    if (!lastRow || editing || !cache.get(readyKey)) {
+      if (!initializeAdmins_(sheet, settings, lastRow)) {
+        return error_("admin_schema", "請檢查 admins 的欄位順序。");
+      }
+      if (!lastRow) lastRow = sheet.getLastRow();
+      cache.put(readyKey, "1", 21600);
+    }
+    admins = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, 6).getValues() : [];
+    if (!editing) {
+      const data = JSON.stringify(admins.map(row => row.slice(0, 4)));
+      if (data.length < 24000) cache.put(listKey, data, 300);
+    }
   }
   const usernames = admins.map(row => String(row[0]).trim().toLowerCase());
   const index = usernames.indexOf(key);
@@ -190,7 +212,7 @@ function handleAdmin_(params) {
 
   const success = { ok: true, status: "success", username: String(username), role };
   if (action === "admin_login") return json_(success);
-  if (action === "create_order") return createOrder_(book, params, success);
+  if (action === "create_order") return createOrder_(book || orderBook_(settings), params, success);
 
   if (action === "change_password") {
     const newPassword = String(params.newPassword ?? "");
@@ -198,7 +220,9 @@ function handleAdmin_(params) {
       return error_("invalid_password", "請輸入與目前密碼不同的新密碼。");
     }
     const updated = adminRow_(username, newPassword, createdAt);
+    cache.removeAll([listKey, readyKey]);
     sheet.getRange(index + 2, 2, 1, 5).setValues([updated.slice(1)]);
+    SpreadsheetApp.flush();
     return json_(success);
   }
 
@@ -211,31 +235,58 @@ function handleAdmin_(params) {
   }
   const initialPassword = params.initialPassword || params.newPassword || "0000";
   if (!initialPassword.trim()) return error_("invalid_password", "密碼不能只有空白。");
-  const nextRow = sheet.getLastRow() + 1;
+  const nextRow = admins.length + 2;
+  cache.removeAll([listKey, readyKey]);
   sheet.getRange(nextRow, 1, 1, 3).setNumberFormat("@");
   sheet.getRange(nextRow, 1, 1, ADMIN_COLUMNS.length).setValues([adminRow_(newUsername, initialPassword)]);
+  SpreadsheetApp.flush();
   return json_({ ...success, newUsername });
 }
 
 function orderCents_(value) {
+  if (typeof value !== "number" && typeof value !== "string") return null;
   const text = String(value ?? "").trim();
   if (!/^\d+(\.\d{1,2})?$/.test(text)) return null;
   const cents = Math.round(Number(text) * 100);
   return Number.isSafeInteger(cents) ? cents : null;
 }
 
+function orderItem_(item) {
+  if (!item || typeof item.name !== "string") return null;
+  const name = item.name.trim();
+  const quantity = item.quantity ?? 1;
+  const amount = orderCents_(item.amount ?? 0);
+  const deposit = orderCents_(item.deposit ?? 0);
+  if (!name || name.startsWith("=") || !["string", "number"].includes(typeof quantity) ||
+      !Number.isSafeInteger(Number(quantity)) || Number(quantity) < 1 ||
+      amount === null || deposit === null || deposit > amount) return null;
+  return { name, quantity: Number(quantity), amount: amount / 100, deposit: deposit / 100,
+    balance: (amount - deposit) / 100 };
+}
+
 function createOrder_(book, params, success) {
-  const buyerId = String(params.buyerId ?? "").trim();
-  const name = String(params.name ?? "").trim();
   const month = String(params.month ?? "").trim();
-  const quantity = Number(params.quantity ?? 1);
-  const amount = orderCents_(params.amount ?? 0);
-  const deposit = orderCents_(params.deposit ?? 0);
-  if (!buyerId || !name || buyerId.startsWith("=") || name.startsWith("=") ||
-      !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !Number.isSafeInteger(quantity) || quantity < 1 ||
-      amount === null || deposit === null || deposit > amount) {
-    return error_("invalid_order", "請檢查社團 ID、商品、月份、數量與金額，訂金不可超過總金額。");
+  const invalid = () => error_("invalid_order", "請檢查社團 ID、商品、月份、數量與金額，訂金不可超過總金額。");
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return invalid();
+
+  let ids, products;
+  try {
+    ids = params.buyerIds === undefined ? [params.buyerId] : JSON.parse(params.buyerIds);
+    products = params.items === undefined ? [params] : JSON.parse(params.items);
+  } catch {
+    return invalid();
   }
+  if (!Array.isArray(ids) || !Array.isArray(products) || !products.length) return invalid();
+  const buyers = new Map();
+  for (const raw of ids) {
+    if (typeof raw !== "string" && typeof raw !== "number") return invalid();
+    const id = String(raw).trim();
+    if (id.startsWith("=")) return invalid();
+    if (id && !buyers.has(id.toLowerCase())) buyers.set(id.toLowerCase(), id);
+  }
+  const buyerIds = Array.from(buyers.values());
+  const items = products.map(orderItem_);
+  if (!buyerIds.length || items.includes(null)) return invalid();
 
   const sheet = book.getSheetByName("orders");
   if (!sheet) return error_("orders_missing", "找不到 orders 工作表。");
@@ -243,19 +294,31 @@ function createOrder_(book, params, success) {
   if (!ORDER_COLUMNS.every((key, index) => String(header[index]).trim() === key)) {
     return error_("order_schema", "請先確認 orders 前 11 欄與訂單範本順序一致。");
   }
-  const balance = (amount - deposit) / 100;
-  const order = { buyerId, month, name, quantity, amount: amount / 100, deposit: deposit / 100, balance };
-  const values = [buyerId, "", month, "open", name, quantity, order.amount, order.deposit, balance, 0, ""];
 
+  const rows = [];
+  for (const id of buyerIds) {
+    for (const item of items) {
+      rows.push([id, "", month, "open", item.name, item.quantity, item.amount, item.deposit, item.balance, 0, ""]);
+    }
+  }
+  const summary = { month, buyerIds, items };
   // 回應遺失時，同一表單重試沿用原請求編號。下一筆即使內容相同也使用新編號。
   const cache = CacheService.getScriptCache();
-  const receipt = params.requestId && digest_(JSON.stringify([success.username, params.requestId, values]));
+  const payload = rows.length === 1 ? rows[0] : summary;
+  const receipt = params.requestId && digest_(JSON.stringify([success.username, params.requestId, payload]));
   if (!receipt || !cache.get(receipt)) {
-    const row = sheet.getLastRow() + 1;
-    sheet.getRange(row, 1, 1, 5).setNumberFormat("@");
-    sheet.getRange(row, 1, 1, values.length).setValues([values]);
+    const startRow = sheet.getLastRow() + 1;
+    const maxRows = sheet.getMaxRows();
+    const extraRows = startRow + rows.length - 1 - maxRows;
+    if (extraRows > 0) sheet.insertRowsAfter(maxRows, extraRows);
+    sheet.getRange(startRow, 1, rows.length, 1).setNumberFormat("@");
+    sheet.getRange(startRow, 3, rows.length, 1).setNumberFormat("@");
+    sheet.getRange(startRow, 5, rows.length, 1).setNumberFormat("@");
+    sheet.getRange(startRow, 1, rows.length, 11).setValues(rows);
     SpreadsheetApp.flush();
     if (receipt) cache.put(receipt, "saved", 21600);
   }
-  return json_({ ...success, order });
+  const result = { ...success, createdCount: rows.length, summary };
+  if (rows.length === 1) result.order = { buyerId: buyerIds[0], month, ...items[0] };
+  return json_(result);
 }

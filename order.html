@@ -30,7 +30,6 @@
         <label>管理員帳號<input name="username" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
         <label>密碼<input name="password" type="password" required autocomplete="current-password"></label>
         <label class="check"><input type="checkbox" id="remember">在此裝置記住帳號</label>
-        <label class="check" id="save-option" hidden><input type="checkbox" id="save-password">使用瀏覽器密碼管理員記住密碼</label>
         <button class="primary" type="submit">登入</button>
       </form>
     </section>
@@ -42,21 +41,42 @@
       </div>
       <section class="panel" id="entry">
         <form id="create-order" method="post" autocomplete="off">
-          <div class="pair">
-            <label>下單人社團 ID<input name="buyerId" required autocapitalize="none" spellcheck="false"></label>
+          <div class="batch">
+            <div>
+              <div class="section-head">
+                <label for="buyer-ids">買家社團 ID</label>
+                <span id="buyer-count" aria-live="polite"></span>
+              </div>
+              <textarea id="buyer-ids" name="buyerIds" required rows="2" autocapitalize="none" spellcheck="false"
+                placeholder="輸入多位買家社團 ID，可用換行或逗號（, / ，）分隔"></textarea>
+              <ul class="tags" id="buyer-tags" aria-label="買家清單"></ul>
+            </div>
             <label>開團月份<input name="month" type="month" required pattern="[0-9]{4}-(0[1-9]|1[0-2])" placeholder="YYYY-MM"></label>
           </div>
-          <div class="pair item">
-            <label>商品名稱<input name="name" required></label>
-            <label>數量<input name="quantity" type="number" inputmode="numeric" required min="1" value="1"></label>
+          <div class="products">
+            <h2>商品清單</h2>
+            <p>每位買家都會登記全部商品。金額單位為新台幣。</p>
+            <div id="items"></div>
+            <button type="button" id="add-item" class="copy">＋ 新增商品</button>
           </div>
-          <div class="pair">
-            <label>商品總金額（NT$）<input name="amount" type="number" inputmode="decimal" min="0" step="0.01" value="0" required></label>
-            <label>訂金（NT$）<input name="deposit" type="number" inputmode="decimal" min="0" step="0.01" value="0" required></label>
-          </div>
-          <div class="balance"><span>尾款</span><output id="balance" aria-live="polite"></output></div>
+          <div class="preview" aria-live="polite">將一次建立 <strong id="preview"></strong></div>
           <button class="primary" type="submit">送出訂單</button>
         </form>
+        <template id="item-template">
+          <div class="item" role="group">
+            <div class="section-head">
+              <strong class="item-number"></strong>
+              <button class="remove-item" type="button">刪除</button>
+            </div>
+            <div class="item-fields">
+              <label>商品名稱<input name="name" required></label>
+              <label>數量<input name="quantity" type="number" inputmode="numeric" required min="1" value="1"></label>
+              <label>商品總金額<input name="amount" type="number" inputmode="decimal" min="0" step="0.01" value="0" required></label>
+              <label>訂金<input name="deposit" type="number" inputmode="decimal" min="0" step="0.01" value="0" required></label>
+              <div class="balance">尾款<output aria-live="polite"></output></div>
+            </div>
+          </div>
+        </template>
         <div id="receipt" hidden>
           <h2 tabindex="-1">訂單已登記</h2>
           <dl id="summary"></dl>

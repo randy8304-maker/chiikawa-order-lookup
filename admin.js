@@ -5,7 +5,6 @@ const entry = document.querySelector("#create-order");
 const change = document.querySelector("#change-password");
 const add = document.querySelector("#add-admin");
 const remember = document.querySelector("#remember");
-const savePassword = document.querySelector("#save-password");
 const feedback = document.querySelector("#feedback");
 const tabs = document.querySelectorAll(".tabs button");
 const receipt = document.querySelector("#receipt");
@@ -36,13 +35,6 @@ try {
   remember.disabled = true;
 }
 
-document.querySelector("#save-option").hidden = !(window.PasswordCredential && navigator.credentials?.store);
-function offerPasswordSave() {
-  if (!savePassword.checked) return;
-  const credential = new PasswordCredential({ id: session.username, password: session.password });
-  navigator.credentials.store(credential).catch(() => message("請使用瀏覽器的密碼管理員儲存密碼。"));
-}
-
 function selectTab(button) {
   for (const tab of tabs) {
     tab.setAttribute("aria-pressed", String(tab === button));
@@ -61,13 +53,74 @@ function displaySession() {
   selectTab(tabs[0]);
 }
 
-function updateBalance() {
-  const amount = Math.round(entry.elements.amount.valueAsNumber * 100);
-  const deposit = Math.round(entry.elements.deposit.valueAsNumber * 100);
-  entry.elements.deposit.setCustomValidity(deposit > amount ? "訂金不可超過商品總金額。" : "");
-  const balance = (amount - deposit) / 100;
-  document.querySelector("#balance").value = Number.isFinite(balance) ? currency.format(balance) : "—";
+const buyerInput = entry.elements.buyerIds;
+const itemList = document.querySelector("#items");
+
+function parseBuyers() {
+  const unique = new Map();
+  for (const raw of buyerInput.value.split(/[\r\n,，]/)) {
+    const id = raw.trim();
+    if (id && !unique.has(id.toLowerCase())) unique.set(id.toLowerCase(), id);
+  }
+  return Array.from(unique.values());
 }
+
+function updatePreview(count = parseBuyers().length) {
+  const items = itemList.childElementCount;
+  document.querySelector("#preview").textContent =
+    count + " 位買家 × " + items + " 樣商品 = " + count * items + " 筆訂單";
+}
+
+function updateBuyers() {
+  const buyers = parseBuyers();
+  buyerInput.setCustomValidity(buyers.length ? "" : "請至少輸入一位買家社團 ID。");
+  document.querySelector("#buyer-count").textContent = "目前共 " + buyers.length + " 位買家";
+  document.querySelector("#buyer-tags").replaceChildren(...buyers.map(id => {
+    const tag = document.createElement("li");
+    tag.textContent = id;
+    return tag;
+  }));
+  updatePreview(buyers.length);
+}
+
+function updateBalance(row) {
+  const amount = Math.round(row.querySelector("[name=amount]").valueAsNumber * 100);
+  const input = row.querySelector("[name=deposit]");
+  const deposit = Math.round(input.valueAsNumber * 100);
+  input.setCustomValidity(deposit > amount ? "訂金不可超過商品總金額。" : "");
+  const balance = (amount - deposit) / 100;
+  row.querySelector("output").value = Number.isFinite(balance) ? currency.format(balance) : "—";
+}
+
+function updateItems() {
+  Array.from(itemList.children).forEach((row, index) => {
+    const title = "商品 " + (index + 1);
+    row.setAttribute("aria-label", title);
+    row.querySelector(".item-number").textContent = title;
+    const remove = row.querySelector(".remove-item");
+    remove.disabled = itemList.childElementCount === 1;
+    remove.setAttribute("aria-label", "刪除" + title);
+  });
+  updatePreview();
+}
+
+function addItem() {
+  const row = document.querySelector("#item-template").content.firstElementChild.cloneNode(true);
+  row.addEventListener("input", () => updateBalance(row));
+  row.querySelector(".remove-item").addEventListener("click", () => {
+    row.remove();
+    updateItems();
+  });
+  itemList.append(row);
+  updateBalance(row);
+  updateItems();
+  return row;
+}
+
+buyerInput.addEventListener("input", updateBuyers);
+document.querySelector("#add-item").addEventListener("click", () => {
+  addItem().querySelector("[name=name]").focus();
+});
 
 function resetOrder(keepMonth) {
   const month = entry.elements.month.value;
@@ -78,30 +131,34 @@ function resetOrder(keepMonth) {
   entry.hidden = false;
   receipt.hidden = true;
   document.querySelector("#summary").replaceChildren();
-  updateBalance();
+  itemList.replaceChildren();
+  addItem();
+  updateBuyers();
 }
 
-entry.addEventListener("input", updateBalance);
 document.querySelector("#next").addEventListener("click", () => {
   resetOrder(true);
   message("");
-  entry.elements.buyerId.focus();
+  buyerInput.focus();
 });
 
-function showReceipt(order) {
-  const summary = document.querySelector("#summary");
+function showReceipt({ createdCount, summary }) {
+  const { buyerIds, month, items } = summary;
+  receipt.querySelector("h2").textContent = "已登記 " + createdCount + " 筆訂單";
   const fields = [
-    ["下單人社團 ID", order.buyerId], ["開團月份", order.month],
-    ["商品名稱", order.name], ["數量", order.quantity],
-    ["商品總金額", currency.format(order.amount)], ["訂金", currency.format(order.deposit)],
-    ["尾款", currency.format(order.balance)],
+    ["開團月份", month], ["買家（" + buyerIds.length + " 位）", buyerIds.join("、")],
+    ...items.map((item, i) => ["商品 " + (i + 1), [
+      item.name + " × " + item.quantity, "總金額 " + currency.format(item.amount),
+      "訂金 " + currency.format(item.deposit), "尾款 " + currency.format(item.balance),
+    ].join(" · ")]),
   ];
+  const details = document.querySelector("#summary");
   for (const [label, value] of fields) {
     const term = document.createElement("dt");
     const detail = document.createElement("dd");
     term.textContent = label;
     detail.textContent = value;
-    summary.append(term, detail);
+    details.append(term, detail);
   }
   entry.hidden = true;
   receipt.hidden = false;
@@ -115,7 +172,6 @@ function logout() {
   resetOrder(false);
   login.elements.password.value = "";
   if (!remember.checked) login.elements.username.value = "";
-  savePassword.checked = false;
   displaySession();
 }
 
@@ -155,7 +211,10 @@ function onSubmit(form, operation) {
     event.preventDefault();
     if (busy) return;
     const fields = Object.fromEntries(new FormData(form));
-    const controls = document.querySelectorAll("button:enabled, input:enabled");
+    const controls = document.querySelectorAll("button:enabled, input:enabled, textarea:enabled");
+    const submit = form.querySelector("[type=submit]");
+    const label = submit.textContent;
+    submit.textContent = form === entry ? "訂單寫入中…" : "處理中…";
     busy = true;
     controls.forEach(control => { control.disabled = true; });
     message("處理中…");
@@ -165,6 +224,7 @@ function onSubmit(form, operation) {
       message(error.message, true);
     } finally {
       busy = false;
+      submit.textContent = label;
       controls.forEach(control => { control.disabled = false; });
     }
   });
@@ -178,14 +238,21 @@ onSubmit(login, async fields => {
   resetOrder(false);
   displaySession();
   saveUsername();
-  offerPasswordSave();
 });
 
-onSubmit(entry, async fields => {
-  const result = await send("create_order", { ...session, ...fields, requestId });
-  if (!result.order) throw new Error("未收到訂單摘要，請先核對試算表。");
+onSubmit(entry, async ({ month }) => {
+  const buyerIds = parseBuyers();
+  const items = Array.from(itemList.children, row =>
+    Object.fromEntries(Array.from(row.querySelectorAll("input"), input => [input.name, input.value]))
+  );
+  const result = await send("create_order", {
+    ...session, requestId, month, buyerIds: JSON.stringify(buyerIds), items: JSON.stringify(items),
+  });
+  if (!result.summary || result.createdCount !== buyerIds.length * items.length) {
+    throw new Error("無法確認登記筆數，請先核對試算表。");
+  }
   message("");
-  showReceipt(result.order);
+  showReceipt(result);
 });
 
 onSubmit(change, async ({ oldPassword, newPassword, confirmation }) => {
@@ -194,7 +261,6 @@ onSubmit(change, async ({ oldPassword, newPassword, confirmation }) => {
   session.password = newPassword;
   change.reset();
   message("密碼已更新。");
-  offerPasswordSave();
 });
 
 onSubmit(add, async fields => {

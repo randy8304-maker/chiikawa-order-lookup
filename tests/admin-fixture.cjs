@@ -6,22 +6,34 @@ const assert = require("node:assert/strict");
 
 function makeSheet(rows = []) {
   const formats = new Map();
+  const reads = [], writes = [], formatCalls = [];
+  let maxRows = 5;
   return {
     rows,
     formats,
+    reads, writes, formatCalls,
+    getMaxRows: () => maxRows,
+    insertRowsAfter(row, count) {
+      assert.equal(row, maxRows);
+      maxRows += count;
+    },
     getLastRow: () => rows.length,
     getDataRange: () => ({ getValues: () => rows.map(row => [...row]) }),
     getRange(row, column, height, width) {
       return {
         getValues() {
+          reads.push([row, column, height, width]);
           return rows.slice(row - 1, row - 1 + height).map(r => r.slice(column - 1, column - 1 + width));
         },
         setNumberFormat(format) {
+          formatCalls.push([row, column, height, width, format]);
           for (let i = 0; i < height; i++) {
             for (let j = 0; j < width; j++) formats.set([row + i, column + j].join(","), format);
           }
         },
         setValues(values) {
+          assert.ok(row + height - 1 <= maxRows);
+          writes.push([row, column, height, width]);
           assert.equal(values.length, height);
           values.forEach((cells, i) => {
             assert.equal(cells.length, width);
@@ -58,11 +70,16 @@ module.exports = function adminFixture(settings = {}) {
     releaseLock: () => { lock.held = false; },
   };
   const cache = new Map();
+  const stats = { opens: 0 };
   const context = vm.createContext({
     PropertiesService: { getScriptProperties: () => ({ getProperties: () => settings }) },
     LockService: { getScriptLock: () => lock },
-    SpreadsheetApp: { openById: () => book, flush: () => assert.ok(lock.held) },
-    CacheService: { getScriptCache: () => ({ get: key => cache.get(key), put: (key, val) => cache.set(key, val) }) },
+    SpreadsheetApp: { openById() { stats.opens++; return book; }, flush: () => assert.ok(lock.held) },
+    CacheService: { getScriptCache: () => ({
+      get: key => cache.get(key),
+      put: (key, val) => cache.set(key, val),
+      removeAll: keys => keys.forEach(key => cache.delete(key)),
+    }) },
     ContentService: {
       MimeType: { JSON: "application/json" },
       createTextOutput: text => ({ setMimeType(type) {
@@ -78,5 +95,5 @@ module.exports = function adminFixture(settings = {}) {
     },
   });
   vm.runInContext(readFileSync(path.join(__dirname, "../google-apps-script/Code.gs"), "utf8"), context);
-  return { sheets, lock, post: parameter => context.doPost({ parameter }) };
+  return { sheets, lock, cache, stats, post: parameter => context.doPost({ parameter }) };
 };

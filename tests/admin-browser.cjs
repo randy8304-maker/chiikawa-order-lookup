@@ -47,13 +47,29 @@ async function checkNavigation(page) {
     }
     const link = await page.locator(".customer-link").boundingBox();
     const card = await page.locator("#entry").boundingBox();
+    assert.ok(link.y >= brand.y + brand.height && link.y + link.height <= card.y);
     assert.equal(link.x + link.width, card.x + card.width);
     assert.equal(link.y, (await page.locator(".tabs button").first().boundingBox()).y);
     for (const id of ["reports", "settings", "entry"]) {
       await tab(id);
+      assert.equal(await page.evaluate(() => window.scrollY), 0);
       assert.deepEqual(await coordinates(), start, width + "px " + id);
       assert.ok(await noOverflow(), width + "px overflow on " + id);
+      if (id === "settings") {
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        assert.ok(await page.evaluate(() => window.scrollY > 0));
+        assert.deepEqual(await coordinates(), start, width + "px sticky navigation");
+        assert.ok(await page.locator(".tabs > *").evaluateAll(controls =>
+          controls.length === 4 && controls.every(node => {
+            const { x, y, width, height } = node.getBoundingClientRect();
+            return node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+          })
+        ), width + "px navigation reachable at bottom");
+      }
     }
+    await page.locator("#buyer-ids").evaluate(node => node.scrollIntoView({ block: "start" }));
+    const field = await page.locator("#buyer-ids").boundingBox();
+    assert.ok(field.y >= (await page.locator(".mast").boundingBox()).height, width + "px unobscured field");
     if (![320, 390, 1280].includes(width)) continue;
     await page.fill("#items [name=name]", "尚未送出的吊飾");
     for (const action of ["avatar", "title", "Enter", "Space"]) {
@@ -272,8 +288,10 @@ async function checkOrderReports(page, requests) {
   for (const width of [1280, 761, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });
     assert.ok(await noOverflow(), width + "px batch report");
+    const tabs = await page.locator(".tabs").boundingBox();
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     assert.equal(await page.locator(".mast").evaluate(node => node.getBoundingClientRect().top), 0);
+    assert.deepEqual(await page.locator(".tabs").boundingBox(), tabs);
     await page.evaluate(() => window.scrollTo(0, 0));
   }
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -333,6 +351,7 @@ async function check(browser) {
   const remember = page.locator("#remember-password");
   const saved = () => page.evaluate(() => localStorage.getItem("genki.admin.password"));
   await page.goto(origin + "/order.html");
+  assert.ok(await page.isHidden(".tabs"));
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
@@ -426,6 +445,7 @@ async function check(browser) {
   await page.waitForSelector("#buyer-suggestions");
   await page.click("#logout");
   assert.ok(await page.isVisible("#login-panel") && await page.isHidden("#session"));
+  assert.ok(await page.isHidden(".tabs"));
   assert.equal(await page.locator("#buyer-suggestions li").count(), 0);
   assert.equal(await page.locator("#query-buyer-suggestions li").count(), 0);
   assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes("Member01")), false);

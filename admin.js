@@ -185,6 +185,14 @@ login.elements.username.addEventListener("input", () => {
   }
 });
 
+// 為瀏覽器捲動到的表單欄位預留兩列導覽的實際高度。
+const mast = document.querySelector(".mast");
+if (window.ResizeObserver) {
+  new ResizeObserver(() => {
+    document.documentElement.style.setProperty("--admin-header-height", mast.offsetHeight + "px");
+  }).observe(mast);
+}
+
 function selectTab(button) {
   buyerSuggestions.close();
   for (const tab of tabs) {
@@ -192,27 +200,26 @@ function selectTab(button) {
     document.getElementById(tab.getAttribute("aria-controls")).hidden = tab !== button;
   }
   message("");
+  window.scrollTo(0, 0);
 }
 
 tabs.forEach(tab => tab.addEventListener("click", () => selectTab(tab)));
 
 document.querySelector("#brand-home").addEventListener("click", () => {
-  if (session) {
-    selectTab(tabs[0]);
-    // 只有登記完成的摘要頁需要開新表單，尚未送出的內容原樣保留。
-    if (!receipt.hidden) resetOrder(true);
-  }
-  window.scrollTo(0, 0);
+  if (!session) return window.scrollTo(0, 0);
+  selectTab(tabs[0]);
+  // 只有登記完成的摘要頁需要開新表單，尚未送出的內容原樣保留。
+  if (!receipt.hidden) resetOrder(true);
 });
 
 document.querySelector("#account-settings").addEventListener("click", () => {
   selectTab(document.querySelector('.tabs [aria-controls="settings"]'));
-  window.scrollTo(0, 0);
 });
 
 function displaySession() {
   document.querySelector("#login-panel").hidden = Boolean(session);
   document.querySelector("#session").hidden = !session;
+  document.querySelector("#admin-nav").hidden = !session;
   document.querySelector("#workspace").hidden = !session;
   document.querySelector("#operator").textContent = session?.username || "";
   selectTab(tabs[0]);

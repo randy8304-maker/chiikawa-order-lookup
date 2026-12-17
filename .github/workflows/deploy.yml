@@ -25,7 +25,8 @@ jobs:
           cp index.html order.html style.css admin.css config.js orders.js admin.js \
             admin-session.js buyer-suggestions.js genki-logo.jpg parcel.webp "$RUNNER_TEMP/site/"
           mkdir -p "$RUNNER_TEMP/site/assets/avatars"
-          cp assets/avatars/*.svg "$RUNNER_TEMP/site/assets/avatars/"
+          # 舊版快取的管理頁仍會載入 SVG。
+          cp assets/avatars/*.webp assets/avatars/*.svg "$RUNNER_TEMP/site/assets/avatars/"
 
       - name: Upload static site
         uses: actions/upload-pages-artifact@v5

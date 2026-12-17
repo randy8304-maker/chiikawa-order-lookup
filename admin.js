@@ -8,6 +8,7 @@ const avatarForm = document.querySelector("#avatar-form");
 const saveAvatar = document.querySelector("#save-avatar");
 const avatarFile = document.querySelector("#avatar-file");
 const presets = document.querySelector("#presets");
+// 角色頭像來源 https://www.popdaily.com.tw/forum/japan/1519527
 const avatarNames = {
   chiikawa: "吉伊卡哇", hachiware: "小八貓", usagi: "烏薩奇",
   momonga: "小桃", kurimanju: "栗子饅頭", rakko: "海獺勇者",
@@ -35,8 +36,15 @@ function message(text, error = false, form) {
   target.classList.toggle("error", error);
 }
 
+// 保持後端使用的角色代號。舊檔名或路徑只取白名單內的名稱，不直接載入儲存的網址。
+function normalizeAvatar(value) {
+  if (typeof value !== "string" || value.startsWith("data:")) return value;
+  const name = value.trim().split(/[?#]/)[0].split("/").pop().replace(/\.(svg|webp)$/i, "").toLowerCase();
+  return Object.hasOwn(avatarNames, name) ? name : "";
+}
+
 function avatarSource(value) {
-  if (Object.hasOwn(avatarNames, value)) return "./assets/avatars/" + value + ".svg";
+  if (Object.hasOwn(avatarNames, value)) return "./assets/avatars/" + value + ".webp";
   if (typeof value === "string" && value.length <= 32000 &&
       /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value)) return value;
   return "";
@@ -82,11 +90,15 @@ function storeAvatar(value) {
 
 function loadAvatar(data) {
   avatarSync = typeof data?.avatar === "string";
-  let value = data?.avatar;
+  let value = normalizeAvatar(data?.avatar);
   if (avatarSource(value)) {
     storeAvatar(value);
   } else if (session) {
-    try { value = localStorage.getItem(avatarKey()); } catch { /* 仍可使用雲端頭像 */ }
+    try {
+      const local = localStorage.getItem(avatarKey());
+      value = normalizeAvatar(local);
+      if (value !== local && avatarSource(value)) storeAvatar(value);
+    } catch { /* 無法讀取時使用預設頭像 */ }
   }
   previewAvatar(avatarSource(value) ? value : "chiikawa");
   document.querySelector("#operator-avatar").src = avatarSource(selectedAvatar);

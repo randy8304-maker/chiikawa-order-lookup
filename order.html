@@ -9,11 +9,11 @@
   <title>Genki 登單系統</title>
   <link rel="icon" type="image/jpeg" href="./genki-logo.jpg">
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./admin.css?v=order-tools-1">
+  <link rel="stylesheet" href="./admin.css?v=avatar-webp-1">
   <script defer src="./config.js"></script>
   <script defer src="./buyer-suggestions.js?v=order-tools-1"></script>
   <script defer src="./admin-session.js?v=encrypted-draft-1"></script>
-  <script defer src="./admin.js?v=order-tools-1"></script>
+  <script defer src="./admin.js?v=avatar-webp-1"></script>
 </head>
 <body>
   <header class="mast">
@@ -26,7 +26,7 @@
       </h1>
       <div id="session" hidden>
         <button id="account-settings" type="button" title="前往帳號設定" aria-labelledby="operator-label">
-          <img id="operator-avatar" class="avatar" src="./assets/avatars/chiikawa.svg" alt="" width="32" height="32">
+          <img id="operator-avatar" class="avatar" src="./assets/avatars/chiikawa.webp" alt="" width="32" height="32">
           <span id="operator-label">目前登入：<strong id="operator"></strong></span>
         </button>
         <button type="button" id="logout" class="copy">登出</button>
@@ -167,7 +167,7 @@
         <section class="panel">
           <div id="avatar-form" role="group" aria-label="頭像設定">
             <div class="profile">
-              <img class="avatar" id="avatar-preview" src="./assets/avatars/chiikawa.svg" width="88" height="88" alt="頭像預覽">
+              <img class="avatar" id="avatar-preview" src="./assets/avatars/chiikawa.webp" width="88" height="88" alt="頭像預覽">
               <div>
                 <span>目前登入帳號</span>
                 <h2 id="account-name"></h2>

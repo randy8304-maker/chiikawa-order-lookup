@@ -5,6 +5,42 @@ const { chromium } = require("playwright-core");
 const fixture = require("./admin-fixture.cjs");
 const customerUrl = "https://randy8304-maker.github.io/chiikawa-order-lookup/";
 
+async function checkPresetAvatars(page) {
+  const names = ["chiikawa", "hachiware", "usagi", "momonga", "kurimanju", "rakko"];
+  const src = name => "./assets/avatars/" + name + ".webp";
+  const buttons = page.locator("#presets button");
+  assert.deepEqual(await buttons.evaluateAll(list => list.map(button => button.value)), names);
+  assert.equal(await page.getAttribute("#operator-avatar", "src"), src("hachiware"));
+  assert.equal(await page.evaluate(() => localStorage.getItem("genki.admin.avatar.kiki")), "hachiware");
+  assert.equal(await page.getAttribute("#presets [aria-pressed=true]", "value"), "hachiware");
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const icons = await page.locator("#operator-avatar, #avatar-preview, #presets img").evaluateAll(
+      images => Promise.all(images.map(async image => {
+        await image.decode();
+        const { width, height } = image.getBoundingClientRect();
+        const style = getComputedStyle(image);
+        return { size: [image.naturalWidth, image.naturalHeight], width, height, fit: style.objectFit,
+          radius: style.borderRadius, src: image.getAttribute("src") };
+      }))
+    );
+    assert.deepEqual(icons.slice(2).map(icon => icon.src), names.map(src));
+    assert.equal(icons[0].width, 32);
+    for (const icon of icons) {
+      assert.deepEqual(icon.size, [256, 256]);
+      assert.ok(icon.width > 0 && Math.abs(icon.width - icon.height) < 1);
+      assert.equal(icon.fit, "cover");
+      assert.equal(icon.radius, "50%");
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+  }
+  for (const name of names) {
+    await page.click("#presets [value=" + name + "]");
+    assert.equal(await page.getAttribute("#avatar-preview", "src"), src(name));
+    assert.equal(await page.getAttribute("#operator-avatar", "src"), src("hachiware"));
+  }
+}
+
 async function checkNavigation(page) {
   const home = page.getByRole("button", { name: "Genki 登單系統" });
   const account = page.getByRole("button", { name: /目前登入/ });
@@ -834,6 +870,7 @@ async function check(browser) {
   assert.equal(loginRequests, 1);
   assert.equal(await page.evaluate(() => localStorage.getItem("genki.admin.session")), null);
   assert.equal(await remembered(page), null);
+  await page.evaluate(() => localStorage.setItem("genki.admin.avatar.kiki", "./assets/avatars/hachiware.svg?v=1"));
   await password.fill("0000");
   await username.press("Enter");
   await checkNavigation(page);
@@ -843,6 +880,7 @@ async function check(browser) {
   assert.deepEqual(buyerQueries, ["Mika", "Kuma", "Alice", "ALICE"]);
   assert.equal(suggestionRequests, 1);
   await checkOrderTools(page);
+  await checkPresetAvatars(page);
   const firstPassword = await checkEncryption(page, "kiki", "0000");
   assert.equal(await page.locator("#save-avatar").evaluate(b => b.type === "button" && !b.form), true);
   await page.evaluate(() => {
@@ -858,6 +896,7 @@ async function check(browser) {
   await page.click("[value=usagi]");
   await save();
   assert.equal(sheets.admins.rows[1][6], "usagi");
+  assert.equal(await page.getAttribute("#operator-avatar", "src"), "./assets/avatars/usagi.webp");
   for (const file of ["genki-logo.jpg", "parcel.webp", "sample.png"]) {
     const image = file.endsWith(".png") ?
       { name: file, mimeType: "image/png", buffer: await page.locator("#avatar-preview").screenshot() } :
@@ -895,6 +934,7 @@ async function check(browser) {
   await page.waitForSelector("#workspace");
   assert.equal(await page.textContent("#operator"), "kiki");
   assert.equal(loginRequests, 2);
+  assert.equal(await page.getAttribute("#operator-avatar", "src"), "./assets/avatars/rakko.webp");
   await page.click("#buyer-ids");
   await page.waitForSelector("#buyer-suggestions");
   await page.click("#logout");
@@ -919,6 +959,7 @@ async function check(browser) {
   await page.uncheck("#remember");
   await page.reload();
   assert.equal(await username.inputValue(), "");
+  sheets.admins.rows[2][6] = "kurimanju";
   await username.fill("Harrison");
   await password.fill("0000");
   await page.click("#login [type=submit]");
@@ -927,6 +968,7 @@ async function check(browser) {
   await page.waitForSelector("#workspace");
   assert.equal(loginRequests, 3);
   assert.equal(await page.textContent("#operator"), "Harrison");
+  assert.equal(await page.getAttribute("#operator-avatar", "src"), "./assets/avatars/kurimanju.webp");
   assert.equal(await page.locator("#report-result table").count(), 0);
   await page.fill("#buyer-ids", "小白");
   await page.fill("#create-order [name=batchName]", "測試批次");
@@ -951,6 +993,7 @@ async function check(browser) {
   await checkDrafts(page, post, sheets.orders);
   await checkSession(page);
   assert.deepEqual(errors, []);
+  console.log("PASS six WebP avatars, legacy SVG paths, preview, saved account icons and responsive sizing");
   console.log("PASS batch picker, exact/fuzzy reports, edit, cancellation, audit history, clipboard and fallback");
   console.log("PASS encrypted per-admin drafts, migration, tamper detection, F5, edits, retry and cleanup");
   console.log("PASS five password toggles, keyboard, responsive layout, masking and no accidental form submission");

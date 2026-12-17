@@ -34,7 +34,9 @@ body {
 #session span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #logout { flex: none; padding: 6px 15px; background: white; }
 main.wrap { max-width: 900px; padding-block: clamp(24px, 4vh, 48px); }
-.avatar { display: block; flex: none; border-radius: 50%; object-fit: cover; }
+.avatar { display: block; flex: none; border-radius: 50%; object-fit: cover; object-position: center; }
+/* 只收掉預設圖片圓框外的黑角，保留自訂上傳頭像的原始構圖。 */
+.avatar[src$=".webp"] { clip-path: circle(48.5%) content-box; }
 #operator-avatar { margin-right: -5px; box-shadow: 0 0 0 1px var(--line); }
 #settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 #settings h2 { font-size: 1.2rem; }

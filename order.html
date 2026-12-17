@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#fae9ee">
+  <title>Genki 代購內部登單系統</title>
+  <link rel="icon" type="image/jpeg" href="./genki-logo.jpg">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./admin.css">
+  <script defer src="./config.js"></script>
+  <script defer src="./admin.js"></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="bar wrap">
+      <h1 class="brand"><img class="brand-avatar" src="./genki-logo.jpg" alt="" width="44" height="44">Genki 代購內部登單系統</h1>
+      <div id="session" hidden>
+        <span>目前登入：<strong id="operator"></strong></span>
+        <button type="button" id="logout" class="copy">登出</button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="login panel" id="login-panel">
+      <img class="parcel" src="./parcel.webp" alt="" width="190" height="127">
+      <h2>管理員登入</h2>
+      <form id="login" method="post">
+        <label>管理員帳號<input name="username" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+        <label>密碼<input name="password" type="password" required autocomplete="current-password"></label>
+        <label class="check"><input type="checkbox" id="remember">在此裝置記住帳號</label>
+        <label class="check" id="save-option" hidden><input type="checkbox" id="save-password">使用瀏覽器密碼管理員記住密碼</label>
+        <button class="primary" type="submit">登入</button>
+      </form>
+    </section>
+    <section id="workspace" hidden>
+      <div class="tabs" role="group" aria-label="管理功能">
+        <button type="button" aria-controls="entry" aria-pressed="true">新增訂單</button>
+        <button type="button" aria-controls="change" aria-pressed="false">修改密碼</button>
+        <button type="button" aria-controls="admins" aria-pressed="false">管理員設定</button>
+      </div>
+      <section class="panel" id="entry">
+        <form id="create-order" method="post" autocomplete="off">
+          <div class="pair">
+            <label>下單人社團 ID<input name="buyerId" required autocapitalize="none" spellcheck="false"></label>
+            <label>開團月份<input name="month" type="month" required pattern="[0-9]{4}-(0[1-9]|1[0-2])" placeholder="YYYY-MM"></label>
+          </div>
+          <div class="pair item">
+            <label>商品名稱<input name="name" required></label>
+            <label>數量<input name="quantity" type="number" inputmode="numeric" required min="1" value="1"></label>
+          </div>
+          <div class="pair">
+            <label>商品總金額（NT$）<input name="amount" type="number" inputmode="decimal" min="0" step="0.01" value="0" required></label>
+            <label>訂金（NT$）<input name="deposit" type="number" inputmode="decimal" min="0" step="0.01" value="0" required></label>
+          </div>
+          <div class="balance"><span>尾款</span><output id="balance" aria-live="polite"></output></div>
+          <button class="primary" type="submit">送出訂單</button>
+        </form>
+        <div id="receipt" hidden>
+          <h2 tabindex="-1">訂單已登記</h2>
+          <dl id="summary"></dl>
+          <button class="primary" id="next" type="button">繼續新增下一筆</button>
+        </div>
+      </section>
+      <section class="panel" id="change" hidden>
+        <h2>修改密碼</h2>
+        <form id="change-password" method="post">
+          <label>目前密碼<input type="password" name="oldPassword" autocomplete="current-password" required></label>
+          <label>新密碼<input type="password" name="newPassword" autocomplete="new-password" required></label>
+          <label>確認新密碼<input type="password" name="confirmation" autocomplete="new-password" required></label>
+          <button class="primary" type="submit">更新密碼</button>
+        </form>
+      </section>
+      <section class="panel" id="admins" hidden>
+        <h2>新增管理員帳號</h2>
+        <form id="add-admin" method="post" autocomplete="off">
+          <label>新管理員帳號<input name="newUsername" required autocapitalize="none" spellcheck="false"></label>
+          <label>初始密碼<input type="password" name="initialPassword" autocomplete="new-password" placeholder="留空使用預設密碼 0000"></label>
+          <button class="primary" type="submit">新增管理員</button>
+        </form>
+      </section>
+    </section>
+    <p id="feedback" role="status" aria-live="polite"></p>
+    <noscript>請啟用 JavaScript 後登入。</noscript>
+  </main>
+</body>
+</html>

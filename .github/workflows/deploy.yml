@@ -19,19 +19,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check static site entry point
+      - name: Prepare public website files
         run: |
-          if [[ ! -f index.html ]]; then
-            echo "::error::Expected index.html in the project root."
-            exit 1
-          fi
+          mkdir -p "$RUNNER_TEMP/site"
+          cp index.html order.html style.css admin.css config.js orders.js admin.js \
+            genki-logo.jpg parcel.webp "$RUNNER_TEMP/site/"
 
       - name: Upload static site
         uses: actions/upload-pages-artifact@v5
         with:
-          path: .
-          # The action always excludes .git and .github.
-          include-hidden-files: true
+          path: ${{ runner.temp }}/site
 
   deploy:
     needs: package

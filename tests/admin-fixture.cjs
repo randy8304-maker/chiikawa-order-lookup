@@ -1,0 +1,82 @@
+const { createHash, randomUUID } = require("node:crypto");
+const { readFileSync } = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const assert = require("node:assert/strict");
+
+function makeSheet(rows = []) {
+  const formats = new Map();
+  return {
+    rows,
+    formats,
+    getLastRow: () => rows.length,
+    getDataRange: () => ({ getValues: () => rows.map(row => [...row]) }),
+    getRange(row, column, height, width) {
+      return {
+        getValues() {
+          return rows.slice(row - 1, row - 1 + height).map(r => r.slice(column - 1, column - 1 + width));
+        },
+        setNumberFormat(format) {
+          for (let i = 0; i < height; i++) {
+            for (let j = 0; j < width; j++) formats.set([row + i, column + j].join(","), format);
+          }
+        },
+        setValues(values) {
+          assert.equal(values.length, height);
+          values.forEach((cells, i) => {
+            assert.equal(cells.length, width);
+            const target = rows[row - 1 + i] ??= [];
+            cells.forEach((value, j) => { target[column - 1 + j] = value; });
+          });
+        },
+      };
+    },
+  };
+}
+
+module.exports = function adminFixture(settings = {}) {
+  const headers = ["buyerId", "verify_code", "month", "status", "name", "quantity",
+    "amount", "deposit", "balance", "stage", "tracking"];
+  const sheets = { orders: makeSheet([headers]) };
+  const book = {
+    getSheetByName: name => sheets[name],
+    insertSheet(name) {
+      assert.ok(lock.held);
+      assert.ok(!sheets[name]);
+      sheets[name] = makeSheet();
+      return sheets[name];
+    },
+  };
+  const lock = {
+    held: false,
+    tryLock() {
+      if (this.held) return false;
+      this.held = true;
+      return true;
+    },
+    hasLock: () => lock.held,
+    releaseLock: () => { lock.held = false; },
+  };
+  const cache = new Map();
+  const context = vm.createContext({
+    PropertiesService: { getScriptProperties: () => ({ getProperties: () => settings }) },
+    LockService: { getScriptLock: () => lock },
+    SpreadsheetApp: { openById: () => book, flush: () => assert.ok(lock.held) },
+    CacheService: { getScriptCache: () => ({ get: key => cache.get(key), put: (key, val) => cache.set(key, val) }) },
+    ContentService: {
+      MimeType: { JSON: "application/json" },
+      createTextOutput: text => ({ setMimeType(type) {
+        assert.equal(type, "application/json");
+        return JSON.parse(text);
+      } }),
+    },
+    Utilities: {
+      getUuid: randomUUID,
+      DigestAlgorithm: { SHA_256: "sha256" },
+      Charset: { UTF_8: "utf8" },
+      computeDigest: (algorithm, text, charset) => Array.from(new Int8Array(createHash(algorithm).update(text, charset).digest())),
+    },
+  });
+  vm.runInContext(readFileSync(path.join(__dirname, "../google-apps-script/Code.gs"), "utf8"), context);
+  return { sheets, lock, post: parameter => context.doPost({ parameter }) };
+};

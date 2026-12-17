@@ -11,7 +11,7 @@ main.wrap { max-width: 900px; padding-block: clamp(24px, 4vh, 48px); }
 #operator-avatar { margin-right: -5px; box-shadow: 0 0 0 1px var(--line); }
 #settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 #settings h2 { font-size: 1.2rem; }
-#settings form { grid-template-columns: minmax(0, 1fr); }
+#settings form, #avatar-form { grid-template-columns: minmax(0, 1fr); }
 #settings .primary { justify-self: end; min-width: 144px; }
 .profile, .upload { display: flex; gap: 18px; align-items: center; }
 .profile { padding-bottom: 20px; border-bottom: 1px solid var(--line); }
@@ -66,9 +66,11 @@ main.wrap { max-width: 900px; padding-block: clamp(24px, 4vh, 48px); }
 }
 h2 { font-size: 1.45rem; margin-bottom: 20px; }
 .login h2 { text-align: center; }
-form { display: grid; gap: 20px; max-width: none; }
+form, #avatar-form { display: grid; gap: 20px; max-width: none; }
 label { margin: 0; min-width: 0; }
 label input { display: block; margin-top: 6px; font-size: 1rem; font-weight: 400; }
+.remember-options { display: grid; gap: 8px; }
+#password-note { margin-left: 26px; font-size: .82rem; color: var(--muted); }
 .check { display: flex; align-items: center; gap: 9px; font-weight: 400; color: var(--muted); }
 .check input { width: 17px; height: 17px; margin: 0; accent-color: var(--rose); }
 .tabs { display: flex; margin-bottom: 16px; gap: 6px; }
@@ -140,6 +142,6 @@ button:disabled { opacity: .65; cursor: wait; }
   #add-item { width: 100%; }
   .tabs { justify-content: space-between; gap: 2px; }
   .tabs button { padding-inline: 5px; flex: auto; font-size: .9rem; }
-  form { gap: 15px; }
+  form, #avatar-form { gap: 15px; }
   #next { width: 100%; }
 }

@@ -2,15 +2,16 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#fae9ee">
   <title>Genki 登單系統</title>
   <link rel="icon" type="image/jpeg" href="./genki-logo.jpg">
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./admin.css">
+  <link rel="stylesheet" href="./admin.css?v=avatar-save-2">
   <script defer src="./config.js"></script>
-  <script defer src="./admin.js"></script>
+  <script defer src="./admin.js?v=avatar-save-2"></script>
 </head>
 <body>
   <header class="mast">
@@ -30,7 +31,11 @@
       <form id="login" method="post">
         <label>管理員帳號<input name="username" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
         <label>密碼<input name="password" type="password" required autocomplete="current-password"></label>
-        <label class="check"><input type="checkbox" id="remember">在此裝置記住帳號</label>
+        <div class="remember-options">
+          <label class="check"><input type="checkbox" id="remember">在此裝置記住帳號</label>
+          <label class="check"><input type="checkbox" id="remember-password" aria-describedby="password-note">記住密碼</label>
+          <p id="password-note">密碼會以明文存於此瀏覽器，請只在私人裝置勾選。</p>
+        </div>
         <button class="primary" type="submit">登入</button>
       </form>
     </section>
@@ -85,7 +90,7 @@
       </section>
       <section id="settings" aria-label="帳號設定" hidden>
         <section class="panel">
-          <form id="avatar-form" method="post">
+          <div id="avatar-form" role="group" aria-label="頭像設定">
             <div class="profile">
               <img class="avatar" id="avatar-preview" src="./assets/avatars/chiikawa.svg" width="88" height="88" alt="頭像預覽">
               <div>
@@ -107,9 +112,9 @@
               </label>
               <span id="upload-note">JPG、PNG 或 WebP，10 MB 以內。圖片會自動置中裁切。</span>
             </div>
-            <button class="primary" type="submit">儲存頭像</button>
+            <button class="primary" type="button" id="save-avatar">儲存頭像</button>
             <p class="notice" role="status"></p>
-          </form>
+          </div>
         </section>
         <section class="panel">
           <h2>變更密碼</h2>

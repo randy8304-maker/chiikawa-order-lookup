@@ -5,6 +5,7 @@ const entry = document.querySelector("#create-order");
 const change = document.querySelector("#change-password");
 const add = document.querySelector("#add-admin");
 const avatarForm = document.querySelector("#avatar-form");
+const saveAvatar = document.querySelector("#save-avatar");
 const avatarFile = document.querySelector("#avatar-file");
 const presets = document.querySelector("#presets");
 const avatarNames = {
@@ -14,10 +15,12 @@ const avatarNames = {
 let selectedAvatar;
 let avatarSync;
 const remember = document.querySelector("#remember");
+const rememberPassword = document.querySelector("#remember-password");
 const feedback = document.querySelector("#feedback");
 const tabs = document.querySelectorAll(".tabs button");
 const receipt = document.querySelector("#receipt");
 const rememberedKey = "genki.admin.username";
+const passwordKey = "genki.admin.password";
 const currency = new Intl.NumberFormat("zh-TW", { style: "currency", currency: "TWD" });
 let session = null;
 let busy = false;
@@ -43,7 +46,7 @@ function previewAvatar(value) {
     button.setAttribute("aria-pressed", String(button.value === value));
   }
   avatarFile.value = "";
-  avatarForm.querySelector("[type=submit]").disabled = false;
+  saveAvatar.disabled = false;
   message("", false, avatarForm);
 }
 
@@ -111,8 +114,7 @@ async function compressAvatar(file) {
 avatarFile.addEventListener("change", async () => {
   const file = avatarFile.files[0];
   if (!file) return;
-  const submit = avatarForm.querySelector("[type=submit]");
-  submit.disabled = true;
+  saveAvatar.disabled = true;
   message("正在處理圖片…", false, avatarForm);
   try {
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 10 * 1024 * 1024) {
@@ -123,26 +125,64 @@ avatarFile.addEventListener("change", async () => {
   } catch {
     if (avatarFile.files[0] !== file) return;
     avatarFile.value = "";
-    submit.disabled = false;
+    saveAvatar.disabled = false;
     message("無法處理圖片，請選擇 10 MB 以內的 JPG、PNG 或 WebP。", true, avatarForm);
   }
 });
 
-function saveUsername() {
+function saveLogin() {
   try {
+    // 先移除上一組密碼，避免切換帳號時配對到舊密碼。
+    localStorage.removeItem(passwordKey);
     if (remember.checked) localStorage.setItem(rememberedKey, session.username);
     else localStorage.removeItem(rememberedKey);
+    if (remember.checked && rememberPassword.checked) localStorage.setItem(passwordKey, session.password);
   } catch {
-    message("此瀏覽器無法記住帳號。");
+    message("此瀏覽器無法儲存登入偏好，請確認儲存權限。");
   }
 }
 
+let autofilledFor = "";
 try {
   login.elements.username.value = localStorage.getItem(rememberedKey) || "";
   remember.checked = Boolean(login.elements.username.value);
+  if (remember.checked) {
+    login.elements.password.value = localStorage.getItem(passwordKey) || "";
+    rememberPassword.checked = Boolean(login.elements.password.value);
+    if (rememberPassword.checked) autofilledFor = login.elements.username.value.toLowerCase();
+  }
 } catch {
   remember.disabled = true;
+  rememberPassword.disabled = true;
 }
+
+function forgetPassword() {
+  rememberPassword.checked = false;
+  if (autofilledFor) login.elements.password.value = "";
+  autofilledFor = "";
+  try {
+    localStorage.removeItem(passwordKey);
+    if (!remember.checked) localStorage.removeItem(rememberedKey);
+  } catch {
+    message("無法清除登入紀錄，請檢查瀏覽器儲存權限。", true);
+  }
+}
+
+rememberPassword.addEventListener("change", () => {
+  if (rememberPassword.checked) remember.checked = true;
+  else forgetPassword();
+});
+remember.addEventListener("change", () => {
+  if (!remember.checked) forgetPassword();
+});
+login.elements.password.addEventListener("input", () => { autofilledFor = ""; });
+login.elements.username.addEventListener("input", () => {
+  if (autofilledFor && login.elements.username.value.trim().toLowerCase() !== autofilledFor) {
+    login.elements.password.value = "";
+    autofilledFor = "";
+    rememberPassword.checked = false;
+  }
+});
 
 function selectTab(button) {
   for (const tab of tabs) {
@@ -300,8 +340,12 @@ async function send(action, fields) {
       cache: "no-store",
       signal: controller.signal,
     });
-    if (!response.ok) throw new Error();
-    data = await response.json();
+    if (!response.ok && action === "save_avatar") {
+      data = { ok: false, message: "頭像服務回應 HTTP " + response.status + "，請確認 Apps Script 部署設定。" };
+    } else {
+      if (!response.ok) throw new Error();
+      data = await response.json();
+    }
   } catch {
     throw new Error(action === "create_order" ? "未收到登記結果，請先核對試算表再重試。" : "連線失敗，請稍後再試。");
   } finally {
@@ -317,13 +361,14 @@ async function send(action, fields) {
   return data;
 }
 
-function onSubmit(form, operation) {
-  form.addEventListener("submit", async event => {
+function onSubmit(form, operation, button) {
+  const target = button || form;
+  target.addEventListener(button ? "click" : "submit", async event => {
     event.preventDefault();
     if (busy) return;
-    const fields = Object.fromEntries(new FormData(form));
+    const fields = button ? {} : Object.fromEntries(new FormData(form));
     const controls = document.querySelectorAll("button:enabled, input:enabled, textarea:enabled");
-    const submit = form.querySelector("[type=submit]");
+    const submit = button || form.querySelector("[type=submit]");
     const label = submit.textContent;
     submit.textContent = form === entry ? "訂單寫入中…" : "處理中…";
     busy = true;
@@ -344,11 +389,12 @@ function onSubmit(form, operation) {
 onSubmit(login, async fields => {
   const data = await send("admin_login", fields);
   session = { username: data.username, password: fields.password };
+  autofilledFor = "";
   login.elements.username.value = data.username;
   login.elements.password.value = "";
   resetOrder(false);
   displaySession();
-  saveUsername();
+  saveLogin();
   loadAvatar(data);
 });
 
@@ -370,7 +416,7 @@ onSubmit(avatarForm, async () => {
     if (!saved) throw error;
     throw new Error("僅儲存於此瀏覽器，尚未同步。請重試。" + error.message);
   }
-});
+}, saveAvatar);
 
 onSubmit(entry, async ({ month }) => {
   const buyerIds = parseBuyers();
@@ -393,6 +439,14 @@ onSubmit(change, async ({ oldPassword, newPassword, confirmation }) => {
   session.password = newPassword;
   change.reset();
   message("密碼已更新。", false, change);
+  try {
+    if (rememberPassword.checked && localStorage.getItem(rememberedKey) === session.username &&
+        localStorage.getItem(passwordKey) === oldPassword) {
+      localStorage.setItem(passwordKey, newPassword);
+    }
+  } catch {
+    message("密碼已更新，但瀏覽器無法更新儲存的密碼。", true, change);
+  }
 });
 
 onSubmit(add, async fields => {

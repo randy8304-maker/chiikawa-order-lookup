@@ -1,29 +1,63 @@
 "use strict";
 
+function accessKey(mode, operation) {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("genki.admin", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("keys");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      try {
+        const tx = db.transaction("keys", mode);
+        const result = operation(tx.objectStore("keys"));
+        tx.oncomplete = () => resolve(result.result);
+        tx.onabort = () => reject(tx.error);
+      } catch (error) {
+        reject(error);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
+
+// 草稿獨立於登入憑證，登出或改密碼後仍可在同一瀏覽器還原。
+async function openDraftCipher(storageKey) {
+  const loadKey = () => accessKey("readonly", store => store.get(storageKey));
+  let key = await loadKey();
+  if (!key) {
+    key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    try {
+      await accessKey("readwrite", store => store.add(key, storageKey));
+    } catch (error) {
+      // 兩個分頁首次同時開啟，沿用先寫入的金鑰，避免覆蓋。
+      key = await loadKey();
+      if (!key) throw error;
+    }
+  }
+
+  const encoder = new TextEncoder();
+  const algorithm = { name: "AES-GCM", additionalData: encoder.encode(storageKey) };
+  return {
+    async encrypt(text) {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const bytes = await crypto.subtle.encrypt({ ...algorithm, iv }, key, encoder.encode(text));
+      return JSON.stringify({ version: 1, iv: Array.from(iv), cipher: Array.from(new Uint8Array(bytes)) });
+    },
+    async decrypt(raw) {
+      const record = JSON.parse(raw);
+      if (record?.version !== 1 || !Array.isArray(record.iv) || record.iv.length !== 12 ||
+          !Array.isArray(record.cipher)) throw new Error("Invalid encrypted draft");
+      const iv = Uint8Array.from(record.iv);
+      const bytes = await crypto.subtle.decrypt({ ...algorithm, iv }, key, Uint8Array.from(record.cipher));
+      return new TextDecoder().decode(bytes);
+    },
+  };
+}
+
 // 每次寫入產生獨立金鑰。工作階段沿用既有的金鑰名稱，記住密碼使用另一組前綴。
 function createCredentialStore(storageKey, keyPrefix = "") {
   const encoder = new TextEncoder();
-
-  function accessKey(mode, operation) {
-    return new Promise((resolve, reject) => {
-      const request = indexedDB.open("genki.admin", 1);
-      request.onupgradeneeded = () => request.result.createObjectStore("keys");
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const db = request.result;
-        try {
-          const tx = db.transaction("keys", mode);
-          const result = operation(tx.objectStore("keys"));
-          tx.oncomplete = () => resolve(result.result);
-          tx.onabort = () => reject(tx.error);
-        } catch (error) {
-          reject(error);
-        } finally {
-          db.close();
-        }
-      };
-    });
-  }
 
   function read() {
     try {

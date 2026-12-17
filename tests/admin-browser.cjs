@@ -355,12 +355,17 @@ async function checkEncryption(page, username, password) {
   assert.equal(record.iv.length, 12);
   assert.equal(record.cipher.length, Buffer.byteLength(password) + 16);
   assert.equal(await page.evaluate(() => localStorage.getItem("genki.admin.password")), null);
+  await checkAesKey(page, "remember:" + record.id);
+  return record;
+}
+
+async function checkAesKey(page, keyName) {
   const keyInfo = await page.evaluate(id => new Promise((resolve, reject) => {
     const open = indexedDB.open("genki.admin");
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const db = open.result;
-      const request = db.transaction("keys").objectStore("keys").get("remember:" + id);
+      const request = db.transaction("keys").objectStore("keys").get(id);
       request.onerror = () => reject(request.error);
       request.onsuccess = () => {
         const key = request.result;
@@ -368,9 +373,8 @@ async function checkEncryption(page, username, password) {
       };
       db.close();
     };
-  }), record.id);
+  }), keyName);
   assert.deepEqual(keyInfo, ["AES-GCM", 256, false]);
-  return record;
 }
 
 async function checkMigration(page) {
@@ -419,8 +423,39 @@ async function checkDrafts(page, post, orders) {
   const batch = " 12/18 冬季小物 ";
   const items = page.locator("#items .item");
   const submit = "#create-order [type=submit]";
+  const waitSaved = target => target.waitForSelector('#draft-status:text("已加密儲存")');
+  const legacy = {
+    requestId: "same-order", buyerIds: "舊買家", month: "2025-05", batchName: "舊批次",
+    items: [{ name: "舊品項", quantity: "1", amount: "250", deposit: "30" }],
+  };
+  await page.evaluate(data => localStorage.setItem("genki.admin.orderDraft.kiki", JSON.stringify(data)), legacy);
+  await page.reload();
+  await page.waitForSelector("#login-panel");
+  const migrated = await draft("kiki");
+  assert.deepEqual(Object.keys(migrated).sort(), ["cipher", "iv", "version"]);
+  assert.equal(migrated.iv.length, 12);
+  assert.ok(migrated.cipher.length > 16);
+  await checkAesKey(page, "genki.admin.orderDraft.kiki");
   await signIn("KIKI", "test +& password");
+  assert.equal(await page.inputValue("#buyer-ids"), legacy.buyerIds);
+  assert.equal(await page.inputValue("#items [name=name]"), legacy.items[0].name);
+  assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes("舊批次")), false);
+  // 強制第一筆加密較慢完成，檢查舊結果不會覆蓋第二次輸入。
+  await page.evaluate(() => {
+    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+    crypto.subtle.encrypt = async (...args) => {
+      delete crypto.subtle.encrypt;
+      const bytes = await encrypt(...args);
+      return new Promise(resolve => { window.releaseFirst = () => resolve(bytes); });
+    };
+  });
+  await page.fill("#buyer-ids", "先輸入的買家");
   await page.fill("#buyer-ids", buyers);
+  await waitSaved(page);
+  await page.waitForFunction(() => Boolean(window.releaseFirst));
+  await page.evaluate(() => window.releaseFirst());
+  await reload();
+  assert.equal(await page.inputValue("#buyer-ids"), buyers);
   await page.fill("#create-order [name=month]", "2025-12");
   await page.fill("#create-order [name=batchName]", batch);
   await page.fill("#items [name=name]", "吊飾");
@@ -446,13 +481,22 @@ async function checkDrafts(page, post, orders) {
   assert.match(await page.textContent("#draft-status"), /已還原/);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
   await items.last().locator("[name=quantity]").fill("3");
+  await waitSaved(page);
   const original = await draft("kiki");
-  assert.deepEqual(Object.keys(original).sort(), ["batchName", "buyerIds", "items", "month", "requestId"]);
+  assert.deepEqual(Object.keys(original).sort(), ["cipher", "iv", "version"]);
+  assert.notDeepEqual(original.iv, migrated.iv);
+  assert.doesNotMatch(JSON.stringify(original), /小兔兔|冬季小物|布偶|2025-12|same-order/);
   await page.click("#logout");
+  // 即使把密文複製到另一帳號，也不能解密或填到另一份表單。
+  await page.evaluate(record => localStorage.setItem("genki.admin.orderDraft.harrison", JSON.stringify(record)), original);
   await signIn("Harrison", "0000");
+  assert.match(await page.textContent("#draft-status"), /無法讀取/);
   assert.equal(await page.inputValue("#buyer-ids"), "");
   assert.equal(await items.count(), 1);
   await page.fill("#buyer-ids", "另一位買家");
+  await waitSaved(page);
+  const harrison = await draft("harrison");
+  assert.doesNotMatch(JSON.stringify(harrison), /另一位買家/);
   await page.click("#logout");
   await signIn("kiki", "test +& password");
   assert.equal(await page.inputValue("#buyer-ids"), buyers);
@@ -463,6 +507,7 @@ async function checkDrafts(page, post, orders) {
   const loseResponse = route => {
     const fields = Object.fromEntries(new URLSearchParams(route.request().postData()));
     if (fields.action !== "create_order") return route.fallback();
+    assert.equal(fields.requestId, legacy.requestId);
     assert.equal(post(fields).createdCount, 4);
     return route.abort();
   };
@@ -477,7 +522,7 @@ async function checkDrafts(page, post, orders) {
   await page.waitForSelector("#receipt");
   assert.equal(orders.rows.length, before + 4);
   assert.equal(await draft("kiki"), null);
-  assert.equal((await draft("harrison")).buyerIds, "另一位買家");
+  assert.deepEqual(await draft("harrison"), harrison);
   await reload();
   assert.equal(await page.inputValue("#buyer-ids"), "");
   assert.equal(await page.inputValue("#create-order [name=batchName]"), "");
@@ -487,16 +532,21 @@ async function checkDrafts(page, post, orders) {
   await signIn("hARRISON", "0000");
   assert.equal(await page.inputValue("#buyer-ids"), "另一位買家");
   await page.fill("#items [name=name]", "商品 A");
+  await waitSaved(page);
   const second = await page.context().newPage();
   second.setDefaultTimeout(5000);
   await second.goto(page.url());
   await second.fill("#items [name=name]", "另一分頁修改的商品 B");
+  await waitSaved(second);
+  const newer = await draft("harrison");
   await page.click(submit);
   await page.waitForSelector("#receipt");
-  assert.equal((await draft("harrison")).items[0].name, "另一分頁修改的商品 B");
+  assert.deepEqual(await draft("harrison"), newer);
   await second.close();
-
-  await page.evaluate(() => localStorage.setItem("genki.admin.orderDraft.harrison", "{"));
+  await reload();
+  assert.equal(await page.inputValue("#items [name=name]"), "另一分頁修改的商品 B");
+  newer.cipher[0] ^= 1;
+  await page.evaluate(record => localStorage.setItem("genki.admin.orderDraft.harrison", JSON.stringify(record)), newer);
   await reload();
   assert.equal(await items.count(), 1);
   assert.match(await page.textContent("#draft-status"), /無法讀取/);
@@ -508,8 +558,10 @@ async function checkDrafts(page, post, orders) {
     };
   });
   await page.fill("#buyer-ids", "保留在畫面");
+  await page.waitForSelector("#draft-status.error:text('儲存失敗')");
   assert.equal(await page.inputValue("#buyer-ids"), "保留在畫面");
   assert.match(await page.textContent("#draft-status"), /儲存失敗/);
+  assert.deepEqual(await draft("harrison"), newer);
   await page.evaluate(() => localStorage.removeItem("genki.admin.orderDraft.harrison"));
   await page.click("#logout");
 }
@@ -606,6 +658,9 @@ async function checkSession(page) {
   assert.equal(await remembered(page), null);
   assert.equal(await page.evaluate(() => localStorage.getItem("genki.admin.password")), null);
   assert.match(await page.textContent("#feedback"), /重新整理後需再次登入/);
+  await page.fill("#buyer-ids", "無法儲存金鑰的買家");
+  await page.waitForSelector("#draft-status.error:text('儲存失敗')");
+  assert.equal(await page.evaluate(() => localStorage.getItem("genki.admin.orderDraft.harrison")), null);
   await page.clock.fastForward(idle);
   await signedOut();
 }
@@ -794,7 +849,7 @@ async function check(browser) {
   await checkDrafts(page, post, sheets.orders);
   await checkSession(page);
   assert.deepEqual(errors, []);
-  console.log("PASS per-admin drafts, F5, partial item edits, totals, retry after response loss and cleanup");
+  console.log("PASS encrypted per-admin drafts, migration, tamper detection, F5, edits, retry and cleanup");
   console.log("PASS five password toggles, keyboard, responsive layout, masking and no accidental form submission");
   console.log("PASS AES-GCM, legacy migration, tamper detection, password rotation and independent session expiry");
   console.log("PASS Enter login, reload, idle deadline, background expiry, manual and cross-tab logout");

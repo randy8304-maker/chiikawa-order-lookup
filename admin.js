@@ -286,6 +286,10 @@ function displaySession() {
 const buyerInput = entry.elements.buyerIds;
 const itemList = document.querySelector("#items");
 const draftStatus = document.querySelector("#draft-status");
+const draftPrefix = "genki.admin.orderDraft.";
+const unsavedDrafts = new Map();
+let draftState;
+let pendingDraftSave;
 let lastDraft;
 const query = document.querySelector("#query-orders");
 const buyerSuggestions = setupBuyerSuggestions(
@@ -446,8 +450,33 @@ function updateItems() {
   updatePreview();
 }
 
-function draftKey() {
-  return "genki.admin.orderDraft." + session.username.trim().toLowerCase();
+// 更新後首次開啟後台時，連同其他帳號的舊草稿一併轉存。轉存不會觸發送單。
+async function migrateDrafts() {
+  let keys;
+  try { keys = Object.keys(localStorage).filter(key => key.startsWith(draftPrefix)); }
+  catch { return; }
+  for (const key of keys) {
+    let raw;
+    try {
+      raw = localStorage.getItem(key);
+      const old = JSON.parse(raw);
+      if (!old || !Object.hasOwn(old, "buyerIds") || !Array.isArray(old.items)) continue;
+    } catch { continue; }
+    try {
+      const cipher = await openDraftCipher(key);
+      const encrypted = await cipher.encrypt(raw);
+      if (localStorage.getItem(key) === raw) localStorage.setItem(key, encrypted);
+    } catch {
+      // 無法轉存時只留在此頁記憶體，讓本人登入後仍可取回。
+      try {
+        if (localStorage.getItem(key) !== raw) continue;
+        unsavedDrafts.set(key, raw);
+        localStorage.removeItem(key);
+      } catch {
+        message("無法存取本機草稿，請確認瀏覽器儲存權限。", true);
+      }
+    }
+  }
 }
 
 function draftMessage(text, error = false) {
@@ -467,34 +496,67 @@ function orderDraft() {
 }
 
 function saveDraft() {
-  if (!session || entry.hidden) return;
+  const state = draftState;
+  if (!session || entry.hidden || !state) return;
   const snapshot = JSON.stringify(orderDraft());
   // 欄位失焦時的 change 可能重複先前的 input，避免覆蓋另一分頁較新的內容。
   if (snapshot === lastDraft) return;
+  lastDraft = snapshot;
+  draftMessage("草稿加密儲存中…");
+  pendingDraftSave = writeDraft(state, snapshot, ++state.revision);
+}
+
+async function writeDraft(state, snapshot, revision) {
   try {
-    localStorage.setItem(draftKey(), snapshot);
-    lastDraft = snapshot;
-    draftMessage("草稿已儲存在此瀏覽器");
+    if (!state.cipher) state.cipher = await openDraftCipher(state.key);
+    const encrypted = await state.cipher.encrypt(snapshot);
+    // 加密可能反序完成，只允許同一份草稿最後一次編輯寫入。
+    if (revision !== state.revision) return;
+    localStorage.setItem(state.key, encrypted);
+    state.saved = encrypted;
+    unsavedDrafts.delete(state.key);
+    if (draftState === state) draftMessage("草稿已加密儲存在此瀏覽器");
   } catch {
-    draftMessage("草稿儲存失敗，請勿重新整理或關閉頁面。", true);
+    if (revision !== state.revision) return;
+    unsavedDrafts.set(state.key, snapshot);
+    if (draftState === state) {
+      lastDraft = null;
+      draftMessage("草稿儲存失敗，請勿重新整理或關閉頁面。", true);
+    }
   }
 }
 
-function restoreDraft() {
+async function restoreDraft() {
+  const key = draftPrefix + session.username.trim().toLowerCase();
+  const state = { key, revision: 0 };
+  draftState = state;
   try {
-    const raw = localStorage.getItem(draftKey());
-    if (raw === null) return resetOrder();
-    const draft = JSON.parse(raw);
+    await pendingDraftSave;
+    if (draftState !== state) return;
+    const inMemory = unsavedDrafts.get(key);
+    if (!inMemory) state.cipher = await openDraftCipher(key);
+    if (draftState !== state) return;
+    const raw = inMemory ? null : localStorage.getItem(key);
+    if (!inMemory && raw === null) return resetOrder();
+    const draft = JSON.parse(inMemory ?? await state.cipher.decrypt(raw));
+    if (draftState !== state) return;
     const validItem = item => ["name", "quantity", "amount", "deposit"].every(key => typeof item?.[key] === "string");
     if (!draft?.requestId || !["requestId", "buyerIds", "month", "batchName"].every(key => typeof draft[key] === "string") ||
         !Array.isArray(draft.items) || !draft.items.length || !draft.items.every(validItem)) {
       throw new Error("Invalid draft");
     }
     resetOrder(draft);
-    draftMessage("已還原此帳號在本機的草稿");
+    if (inMemory) {
+      draftMessage("草稿僅保留在本頁，請勿重新整理或關閉頁面。", true);
+    } else {
+      state.saved = raw;
+      draftMessage("已還原此帳號在本機的加密草稿");
+    }
   } catch {
+    if (draftState !== state) return;
     resetOrder();
-    draftMessage("無法讀取本機草稿，請確認內容後再送出。", true);
+    draftMessage(state.cipher ? "無法讀取本機草稿，請確認內容後再送出。" :
+      "無法啟用加密儲存，請勿重新整理或關閉頁面。", true);
   }
 }
 
@@ -541,7 +603,7 @@ function resetOrder(values = {}) {
   updateItems();
   updateBuyers();
   lastDraft = JSON.stringify(orderDraft());
-  draftMessage("草稿會自動儲存在此瀏覽器");
+  draftMessage("草稿會自動加密儲存在此瀏覽器");
 }
 
 function nextOrder() {
@@ -581,6 +643,7 @@ function showReceipt({ createdCount, summary }) {
 
 function logout(reason = "") {
   adminSession.clear();
+  draftState = null;
   session = null;
   supportsBatchName = false;
   buyerSuggestions.reset();
@@ -666,13 +729,15 @@ function onSubmit(form, operation, button) {
   });
 }
 
-function enterWorkspace(data, password) {
+async function enterWorkspace(data, password) {
   session = { username: data.username, password };
+  const owner = session;
   supportsBatchName = data.supportsBatchName === true;
   autofilledFor = "";
   login.elements.username.value = data.username;
   login.elements.password.value = "";
-  restoreDraft();
+  await restoreDraft();
+  if (session !== owner) return;
   displaySession();
   loadAvatar(data);
   buyerSuggestions.load(send("get_buyer_suggestions", session));
@@ -686,7 +751,7 @@ onSubmit(login, async fields => {
     supportsBatchName: data.supportsBatchName === true, avatarSync: typeof data.avatar === "string",
   });
   const warning = await saveLogin(account);
-  enterWorkspace(data, fields.password);
+  await enterWorkspace(data, fields.password);
   if (!saved || warning) message((saved ? "" : persistenceWarning) + warning);
 });
 
@@ -727,8 +792,10 @@ onSubmit(entry, async ({ month, batchName }) => {
     throw new Error("尚未送出。請更新 Apps Script 部署並重新登入，以儲存開團批次。");
   }
   const buyerIds = parseBuyers();
-  const draft = orderDraft();
-  const { items } = draft;
+  const { items } = orderDraft();
+  const state = draftState;
+  await pendingDraftSave;
+  if (state !== draftState) return;
   const result = await send("create_order", {
     ...session, requestId, month, batchName, buyerIds: JSON.stringify(buyerIds), items: JSON.stringify(items),
   });
@@ -737,8 +804,9 @@ onSubmit(entry, async ({ month, batchName }) => {
   }
   // 送單期間其他分頁可能已經更新草稿，只清除此筆送出的版本。
   try {
-    const key = draftKey();
-    if (localStorage.getItem(key) === JSON.stringify(draft)) localStorage.removeItem(key);
+    unsavedDrafts.delete(state.key);
+    if (state.saved && localStorage.getItem(state.key) === state.saved) localStorage.removeItem(state.key);
+    state.saved = null;
     message("");
   } catch {
     message("訂單已登記，但無法清除本機草稿，請勿重複送出。", true);
@@ -773,7 +841,7 @@ onSubmit(add, async fields => {
 });
 
 history.scrollRestoration = "manual";
-restoreLogin().then(() => adminSession.restore()).then(saved => {
+Promise.all([restoreLogin(), migrateDrafts()]).then(() => adminSession.restore()).then(saved => {
   if (saved) {
     enterWorkspace({
       username: saved.username, supportsBatchName: saved.supportsBatchName,

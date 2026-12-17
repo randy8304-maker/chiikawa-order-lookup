@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <circle cx="60" cy="60" r="60" fill="#d3efff"/>
+  <path fill="white" d="M13 42l2 5 5 2-5 2-2 5-2-5-5-2 5-2zm88-14 2 6 5 2-5 2-2 6-2-6-5-2 5-2zM87 99l2 4 4 2-4 2-2 4-2-4-4-2 4-2z"/>
+  <defs><path id="head" d="M16 73Q16 58 23 48L21 25Q21 17 28 20L48 30Q61 27 73 30L94 19Q100 17 100 25L98 48Q105 58 105 73C105 116 16 116 16 73Z"/><clipPath id="mask"><use href="#head"/></clipPath></defs>
+  <path d="M33 120q2-31 27-31t27 31" fill="#fffefa" stroke="#553b3f" stroke-width="3.5"/>
+  <use href="#head" fill="#fffefa"/>
+  <g stroke="#553b3f" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <g clip-path="url(#mask)" stroke-width="2.9"><path fill="#87c7ef" stroke="none" d="M16 65L16 15H106V65Q85 62 60 35Q35 62 16 65"/><path fill="#ff9da8" d="M53 73Q60 91 67 73Z"/><path d="M50 70q4 8 10 0 6 8 10 0M39 51l7-1m28 0 7 1"/></g>
+    <use href="#head" stroke-width="3.6"/>
+  </g>
+  <g transform="translate(0 0)">
+    <g id="cheek">
+      <ellipse cx="33" cy="75" rx="10" ry="6" fill="#ffa4af" opacity=".72"/>
+      <path d="M30 73l-2 4m7-4-2 4m7-4-2 4" stroke="#dd7981" stroke-width="1.4" stroke-linecap="round"/>
+      <circle cx="41" cy="63" r="5.6" fill="#553b3f"/>
+      <circle cx="40" cy="61" r="2.016" fill="white"/>
+    </g>
+    <use href="#cheek" transform="translate(120 0) scale(-1 1)"/>
+  </g>
+</svg>

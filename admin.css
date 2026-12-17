@@ -7,7 +7,49 @@ body {
 #session { display: flex; align-items: center; gap: 12px; margin-left: auto; overflow-wrap: anywhere; }
 #logout { flex: none; padding: 6px 15px; background: white; }
 main.wrap { max-width: 900px; padding-block: clamp(24px, 4vh, 48px); }
-#change, #admins { max-width: 720px; margin-inline: auto; }
+.avatar { display: block; flex: none; border-radius: 50%; object-fit: cover; }
+#operator-avatar { margin-right: -5px; box-shadow: 0 0 0 1px var(--line); }
+#settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+#settings h2 { font-size: 1.2rem; }
+#settings form { grid-template-columns: minmax(0, 1fr); }
+#settings .primary { justify-self: end; min-width: 144px; }
+.profile, .upload { display: flex; gap: 18px; align-items: center; }
+.profile { padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.profile span, #upload-note { font-size: .88rem; color: var(--muted); }
+#account-name { font-size: 1.45rem; margin: 0; overflow-wrap: anywhere; }
+#avatar-preview { border: 3px solid white; box-shadow: 0 0 0 1px #e2bed0, 0 4px 14px #903c6015; }
+#preset-title { font-size: .95rem; margin-bottom: 12px; }
+#presets { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: clamp(10px, 2vw, 22px); max-width: 636px; }
+#presets button { position: relative; background: white; border: 2px solid transparent; border-radius: 50%; padding: 3px; }
+#presets img { width: 100%; aspect-ratio: 1; }
+#presets button:hover { border-color: #edc4d3; }
+#presets button[aria-pressed=true] { border-color: var(--rose); }
+#presets button[aria-pressed=true]::after {
+  content: "✓";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 21px;
+  line-height: 21px;
+  font-size: 14px;
+  font-weight: bold;
+  color: white;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: var(--rose);
+}
+.upload .copy { display: flex; position: relative; align-items: center; flex: none; gap: 8px; padding: 9px 14px; overflow: hidden; }
+.upload input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
+.upload .copy:focus-within { outline: 3px solid var(--rose); outline-offset: 3px; }
+.upload .copy:hover { background: var(--blush); }
+.notice { text-align: right; color: var(--rose); font-size: .93rem; overflow-wrap: anywhere; }
+.notice:empty { display: none; }
+.notice.error { color: #922540; }
+@media (min-width: 761px) {
+  #settings #change-password { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #settings #add-admin { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #settings .primary, .notice { grid-column: 1 / -1; }
+}
 .panel {
   padding: clamp(20px, 4vw, 36px);
   border-radius: 22px;
@@ -84,6 +126,12 @@ button:disabled { opacity: .65; cursor: wait; }
   output { padding: 0; margin: 0; }
 }
 @media (max-width: 560px) {
+  #session { gap: 9px; font-size: .9rem; }
+  #presets { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 310px; }
+  .upload { align-items: flex-start; flex-direction: column; gap: 8px; }
+  #settings .primary { width: 100%; }
+  .notice { text-align: left; }
+  #avatar-preview { width: 72px; height: 72px; }
   .batch, #summary { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .item { padding-inline: 12px; }
   .item-fields { gap: 10px; }

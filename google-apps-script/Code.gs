@@ -167,9 +167,43 @@ function adminRequest_(params) {
   }
 }
 
+function validAvatar_(value) {
+  if (typeof value !== "string" || value.length > 32000) return false;
+  return ["chiikawa", "hachiware", "usagi", "momonga", "kurimanju", "rakko"].includes(value) ||
+    /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value);
+}
+
+// 保留 A:F 登入快取，僅在登入或儲存頭像時存取自己的 G 欄。
+function adminAvatar_(sheet, row, params, success, cache, avatarKey) {
+  const saving = params.action === "save_avatar";
+  if (saving && !validAvatar_(params.avatar)) {
+    return error_("invalid_avatar", "請選擇預設頭像或重新上傳圖片。");
+  }
+  if (sheet.getLastColumn() < 7) {
+    if (sheet.getMaxColumns() < 7) sheet.insertColumnAfter(6);
+    sheet.getRange(1, 7, 1, 1).setValues([["avatar"]]);
+    SpreadsheetApp.flush();
+  } else if (sheet.getRange(1, 7, 1, 1).getValues()[0][0] !== "avatar") {
+    return saving ? error_("avatar_column", "admins 的 G 欄已被其他資料使用。") :
+      json_({ ...success, avatarSync: false });
+  }
+  let avatar;
+  if (saving) {
+    avatar = params.avatar;
+    cache.removeAll([avatarKey]);
+    sheet.getRange(row, 6, 1, 2).setValues([[new Date(), avatar]]);
+    SpreadsheetApp.flush();
+  } else {
+    const value = sheet.getRange(row, 7, 1, 1).getValues()[0][0];
+    avatar = validAvatar_(value) ? value : "";
+  }
+  cache.put(avatarKey, JSON.stringify(avatar), 300);
+  return json_({ ...success, avatar });
+}
+
 function handleAdmin_(params) {
   const { action } = params;
-  if (!["admin_login", "create_order", "change_password", "add_admin"].includes(action)) {
+  if (!["admin_login", "create_order", "change_password", "add_admin", "save_avatar"].includes(action)) {
     return error_("unknown_action", "不支援的操作。");
   }
   const key = String(params.username ?? "").trim().toLowerCase();
@@ -182,8 +216,11 @@ function handleAdmin_(params) {
   const listKey = "admins:v1:" + spreadsheetId_(settings);
   const readyKey = listKey + ":ready";
   // 修改帳號時直接讀取最新列序與建立時間，避免用快取的列號覆寫其他帳號。
-  const editing = action === "change_password" || action === "add_admin";
-  const cached = !editing && cache.get(listKey);
+  const editing = action === "change_password" || action === "add_admin" || action === "save_avatar";
+  const avatarKey = listKey + ":avatar:" + digest_(key);
+  const cachedAvatar = action === "admin_login" ? cache.get(avatarKey) : null;
+  // 頭像快取失效時重新核對帳號所在列，避免試算表排序後讀到別人的頭像。
+  const cached = !editing && (action !== "admin_login" || cachedAvatar) && cache.get(listKey);
   let book, sheet, admins;
   if (cached) {
     admins = JSON.parse(cached);
@@ -211,7 +248,10 @@ function handleAdmin_(params) {
   if (role !== "admin" || !salt || digest_(salt + ":" + password) !== hash) return denied();
 
   const success = { ok: true, status: "success", username: String(username), role };
-  if (action === "admin_login") return json_(success);
+  if (action === "admin_login" || action === "save_avatar") {
+    if (cached) return json_({ ...success, avatar: JSON.parse(cachedAvatar) });
+    return adminAvatar_(sheet, index + 2, params, success, cache, avatarKey);
+  }
   if (action === "create_order") return createOrder_(book || orderBook_(settings), params, success);
 
   if (action === "change_password") {
@@ -220,7 +260,7 @@ function handleAdmin_(params) {
       return error_("invalid_password", "請輸入與目前密碼不同的新密碼。");
     }
     const updated = adminRow_(username, newPassword, createdAt);
-    cache.removeAll([listKey, readyKey]);
+    cache.removeAll([listKey, readyKey, avatarKey]);
     sheet.getRange(index + 2, 2, 1, 5).setValues([updated.slice(1)]);
     SpreadsheetApp.flush();
     return json_(success);
@@ -236,7 +276,7 @@ function handleAdmin_(params) {
   const initialPassword = params.initialPassword || params.newPassword || "0000";
   if (!initialPassword.trim()) return error_("invalid_password", "密碼不能只有空白。");
   const nextRow = admins.length + 2;
-  cache.removeAll([listKey, readyKey]);
+  cache.removeAll([listKey, readyKey, avatarKey]);
   sheet.getRange(nextRow, 1, 1, 3).setNumberFormat("@");
   sheet.getRange(nextRow, 1, 1, ADMIN_COLUMNS.length).setValues([adminRow_(newUsername, initialPassword)]);
   SpreadsheetApp.flush();

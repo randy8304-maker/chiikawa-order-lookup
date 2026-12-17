@@ -2,6 +2,14 @@
 
 GitHub Pages 提供靜態前端，Google Apps Script 從私人試算表讀取訂單。`config.js` 的 `ORDER_CONFIG.apiUrl` 留空時，網站使用內建的「小兔兔」示範資料。
 
+## 預設發布流程
+
+完成修改且測試通過後，預設直接提交本次變更並執行 `git push origin main`，不再停下來等確認。若使用者明確要求先預覽或暫緩發布，則依該次指示處理。
+
+1. 檢查 `git status` 與變更內容，執行 `node --test tests/admin.test.cjs tests/orders.test.cjs` 和本次修改相關的測試。
+2. 只暫存本次變更，建立清楚的 commit 並推送至 `origin/main`。確認該 commit 的 GitHub Actions 部署結果，回報 commit hash、分支及狀態。
+3. 若有修改 `google-apps-script/Code.gs`，提醒管理員依第 2 節更新 Apps Script 現有部署。GitHub Pages 只會自動發布靜態檔案。
+
 ## 1. 匯入訂單
 
 1. 建立一份私人 Google 試算表。選擇「檔案 → 匯入 → 上傳」，匯入 [orders_template.csv](google-apps-script/orders_template.csv)，將新工作表的分頁名稱改為 `orders`。
@@ -23,6 +31,8 @@ GitHub Pages 提供靜態前端，Google Apps Script 從私人試算表讀取訂
 2. 開啟 Apps Script 的「專案設定 → 指令碼屬性」，新增 `SPREADSHEET_ID`。值取自試算表網址中 `/spreadsheets/d/` 與下一個 `/` 之間的字串。
 3. 選擇「部署 → 新增部署作業 → 網頁應用程式」，執行身分選「我」，存取權選允許匿名訪客的「所有人」。以可讀取該試算表的帳號完成授權並複製結尾為 `/exec` 的網址。試算表的共用權限可維持「受限制」。[Google 部署說明](https://developers.google.com/apps-script/guides/web)
 4. 日後修改 `Code.gs`，請從「部署 → 管理部署作業」編輯原部署，選取新版本並部署，以沿用同一個網址。
+
+管理員頭像會依帳號保存在瀏覽器。更新 Apps Script 後，管理員登入時會自動在 `admins` 工作表的空白 G 欄建立 `avatar` 表頭。儲存頭像後，其他瀏覽器下次登入同一帳號時會同步。若 G 欄已用於其他資料，系統會保留原資料，頭像僅存於本機。
 
 ## 3. 連接網站並試查
 

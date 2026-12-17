@@ -13,10 +13,10 @@ test("首次管理請求建立兩組帳號，大小寫不影響登入，密碼�
   const { post, sheets, lock } = fixture();
   assert.equal(post({ buyerId: "小兔兔" }).ok, true);
   assert.equal(sheets.admins, undefined);
-  assert.deepEqual(post(login), { ok: true, status: "success", username: "kiki", role: "admin" });
+  assert.deepEqual(post(login), { ok: true, status: "success", username: "kiki", role: "admin", avatar: "" });
   assert.equal(post({ ...login, username: "hARRISON" }).username, "Harrison");
   const [header, first, second] = sheets.admins.rows;
-  assert.deepEqual(header, ["username", "password_hash", "salt", "role", "created_at", "updated_at"]);
+  assert.deepEqual(header, ["username", "password_hash", "salt", "role", "created_at", "updated_at", "avatar"]);
   assert.equal(sheets.admins.rows.length, 3);
   assert.match(first[1], /^[0-9a-f]{64}$/);
   assert.notEqual(first[1], second[1]);
@@ -24,9 +24,9 @@ test("首次管理請求建立兩組帳號，大小寫不影響登入，密碼�
   assert.equal(lock.held, false);
 });
 
-test("四種操作均拒絕密碼錯誤，管理員與訂單資料完整", () => {
+test("五種操作均拒絕密碼錯誤，管理員與訂單資料完整", () => {
   const { post, sheets } = fixture();
-  for (const action of ["admin_login", "create_order", "change_password", "add_admin"]) {
+  for (const action of ["admin_login", "create_order", "change_password", "add_admin", "save_avatar"]) {
     const result = post({ ...order, action, password: "wrong", oldPassword: "wrong", newPassword: "new", newUsername: "New" });
     assert.equal(result.error, "invalid_credentials");
   }
@@ -60,10 +60,10 @@ test("錯誤金額、數量、月份、公式、缺欄與錯置表頭均不寫�
   assert.equal(sheets.orders.rows.length, 1);
 });
 
-test("登入命中快取時不開表，登單沿用名單，名單過期只讀取帳號資料列", () => {
+test("登入命中快取時不開表，登單沿用名單，過期只額外讀取自己的頭像", () => {
   const { post, sheets, stats, cache } = fixture();
   assert.equal(post(login).ok, true);
-  const initial = [[1, 1, 1, 6], [2, 1, 2, 6]];
+  const initial = [[1, 1, 1, 6], [2, 1, 2, 6], [2, 7, 1, 1]];
   assert.deepEqual(sheets.admins.reads, initial);
   assert.equal(post(login).ok, true);
   assert.equal(post({ ...login, password: "wrong" }).ok, false);
@@ -72,7 +72,36 @@ test("登入命中快取時不開表，登單沿用名單，名單過期只讀�
   assert.deepEqual(sheets.admins.reads, initial);
   for (const key of cache.keys()) if (!key.endsWith(":ready")) cache.delete(key);
   assert.equal(post(login).ok, true);
-  assert.deepEqual(sheets.admins.reads, [...initial, [2, 1, 2, 6]]);
+  assert.deepEqual(sheets.admins.reads, [...initial, [2, 1, 2, 6], [1, 7, 1, 1], [2, 7, 1, 1]]);
+});
+
+test("帳號分開同步頭像，修改密碼和快取過期後仍保留，顧客查詢不含頭像", () => {
+  const { post, cache, sheets } = fixture();
+  const save = { ...login, action: "save_avatar", avatar: "usagi", newUsername: "Harrison" };
+  assert.equal(post(login).avatar, "");
+  const before = sheets.admins.rows[1].slice(0, 5);
+  assert.equal(post(save).avatar, "usagi");
+  assert.deepEqual(sheets.admins.rows[1].slice(0, 5), before);
+  assert.equal(post(login).avatar, "usagi");
+  assert.equal(post({ ...login, username: "Harrison" }).avatar, "");
+  assert.equal(post({ ...login, action: "change_password", oldPassword: "0000", newPassword: "test1" }).ok, true);
+  cache.clear();
+  assert.equal(post({ ...login, password: "test1" }).avatar, "usagi");
+  assert.equal(post({ buyerId: "kiki" }).avatar, undefined);
+});
+
+test("拒絕不安全或過大的頭像，G 欄已使用時仍可登入且不覆寫", () => {
+  const { post, sheets, cache } = fixture();
+  const save = { ...login, action: "save_avatar", avatar: "chiikawa" };
+  for (const avatar of ["=1+1", "https://example.org", "data:image/svg+xml;base64,ABCD", "data:image/jpeg;base64,/9j/" + "a".repeat(32000)]) {
+    assert.equal(post({ ...save, avatar }).error, "invalid_avatar");
+  }
+  sheets.admins.rows[0][6] = "notes";
+  sheets.admins.rows[1][6] = "備註";
+  cache.clear();
+  assert.equal(post(login).avatarSync, false);
+  assert.equal(post(save).error, "avatar_column");
+  assert.equal(sheets.admins.rows[1][6], "備註");
 });
 
 test("修改密碼清除快取、保留建立時間，舊密碼失效，新密碼可立即登單", () => {

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#fae9ee">
-  <title>Genki 代購內部登單系統</title>
+  <title>Genki 登單系統</title>
   <link rel="icon" type="image/jpeg" href="./genki-logo.jpg">
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./admin.css">
@@ -15,8 +15,9 @@
 <body>
   <header class="mast">
     <div class="bar wrap">
-      <h1 class="brand"><img class="brand-avatar" src="./genki-logo.jpg" alt="" width="44" height="44">Genki 代購內部登單系統</h1>
+      <h1 class="brand"><img class="brand-avatar" src="./genki-logo.jpg" alt="" width="44" height="44">Genki 登單系統</h1>
       <div id="session" hidden>
+        <img id="operator-avatar" class="avatar" src="./assets/avatars/chiikawa.svg" alt="" width="32" height="32">
         <span>目前登入：<strong id="operator"></strong></span>
         <button type="button" id="logout" class="copy">登出</button>
       </div>
@@ -36,8 +37,7 @@
     <section id="workspace" hidden>
       <div class="tabs" role="group" aria-label="管理功能">
         <button type="button" aria-controls="entry" aria-pressed="true">新增訂單</button>
-        <button type="button" aria-controls="change" aria-pressed="false">修改密碼</button>
-        <button type="button" aria-controls="admins" aria-pressed="false">管理員設定</button>
+        <button type="button" aria-controls="settings" aria-pressed="false">帳號設定</button>
       </div>
       <section class="panel" id="entry">
         <form id="create-order" method="post" autocomplete="off">
@@ -83,22 +83,53 @@
           <button class="primary" id="next" type="button">繼續新增下一筆</button>
         </div>
       </section>
-      <section class="panel" id="change" hidden>
-        <h2>修改密碼</h2>
-        <form id="change-password" method="post">
-          <label>目前密碼<input type="password" name="oldPassword" autocomplete="current-password" required></label>
-          <label>新密碼<input type="password" name="newPassword" autocomplete="new-password" required></label>
-          <label>確認新密碼<input type="password" name="confirmation" autocomplete="new-password" required></label>
-          <button class="primary" type="submit">更新密碼</button>
-        </form>
-      </section>
-      <section class="panel" id="admins" hidden>
-        <h2>新增管理員帳號</h2>
-        <form id="add-admin" method="post" autocomplete="off">
-          <label>新管理員帳號<input name="newUsername" required autocapitalize="none" spellcheck="false"></label>
-          <label>初始密碼<input type="password" name="initialPassword" autocomplete="new-password" placeholder="留空使用預設密碼 0000"></label>
-          <button class="primary" type="submit">新增管理員</button>
-        </form>
+      <section id="settings" aria-label="帳號設定" hidden>
+        <section class="panel">
+          <form id="avatar-form" method="post">
+            <div class="profile">
+              <img class="avatar" id="avatar-preview" src="./assets/avatars/chiikawa.svg" width="88" height="88" alt="頭像預覽">
+              <div>
+                <span>目前登入帳號</span>
+                <h2 id="account-name"></h2>
+              </div>
+            </div>
+            <div>
+              <h3 id="preset-title">選擇預設頭像</h3>
+              <div id="presets" role="group" aria-labelledby="preset-title"></div>
+            </div>
+            <div class="upload">
+              <label class="copy">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>
+                </svg>
+                自行上傳頭像
+                <input type="file" id="avatar-file" accept="image/jpeg,image/png,image/webp" aria-describedby="upload-note">
+              </label>
+              <span id="upload-note">JPG、PNG 或 WebP，10 MB 以內。圖片會自動置中裁切。</span>
+            </div>
+            <button class="primary" type="submit">儲存頭像</button>
+            <p class="notice" role="status"></p>
+          </form>
+        </section>
+        <section class="panel">
+          <h2>變更密碼</h2>
+          <form id="change-password" method="post">
+            <label>目前密碼<input type="password" name="oldPassword" autocomplete="current-password" required></label>
+            <label>新密碼<input type="password" name="newPassword" autocomplete="new-password" required></label>
+            <label>確認新密碼<input type="password" name="confirmation" autocomplete="new-password" required></label>
+            <button class="primary" type="submit">更新密碼</button>
+            <p class="notice" role="status"></p>
+          </form>
+        </section>
+        <section class="panel">
+          <h2>新增管理員帳號</h2>
+          <form id="add-admin" method="post" autocomplete="off">
+            <label>新管理員帳號<input name="newUsername" required autocapitalize="none" spellcheck="false"></label>
+            <label>初始密碼<input type="password" name="initialPassword" autocomplete="new-password" placeholder="留空使用預設密碼 0000"></label>
+            <button class="primary" type="submit">新增管理員</button>
+            <p class="notice" role="status"></p>
+          </form>
+        </section>
       </section>
     </section>
     <p id="feedback" role="status" aria-live="polite"></p>

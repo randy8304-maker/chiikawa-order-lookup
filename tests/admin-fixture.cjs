@@ -13,6 +13,8 @@ function makeSheet(rows = []) {
     formats,
     reads, writes, formatCalls,
     getMaxRows: () => maxRows,
+    getLastColumn: () => Math.max(0, ...rows.map(row => row.length)),
+    getMaxColumns: () => 26,
     insertRowsAfter(row, count) {
       assert.equal(row, maxRows);
       maxRows += count;

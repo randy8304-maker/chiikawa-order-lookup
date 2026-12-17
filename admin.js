@@ -4,6 +4,15 @@ const login = document.querySelector("#login");
 const entry = document.querySelector("#create-order");
 const change = document.querySelector("#change-password");
 const add = document.querySelector("#add-admin");
+const avatarForm = document.querySelector("#avatar-form");
+const avatarFile = document.querySelector("#avatar-file");
+const presets = document.querySelector("#presets");
+const avatarNames = {
+  chiikawa: "吉伊卡哇", hachiware: "小八貓", usagi: "烏薩奇",
+  momonga: "小桃", kurimanju: "栗子饅頭", rakko: "海獺勇者",
+};
+let selectedAvatar;
+let avatarSync;
 const remember = document.querySelector("#remember");
 const feedback = document.querySelector("#feedback");
 const tabs = document.querySelectorAll(".tabs button");
@@ -14,10 +23,110 @@ let session = null;
 let busy = false;
 let requestId;
 
-function message(text, error = false) {
-  feedback.textContent = text;
-  feedback.classList.toggle("error", error);
+function message(text, error = false, form) {
+  const target = form?.querySelector(".notice") || feedback;
+  target.textContent = text;
+  target.classList.toggle("error", error);
 }
+
+function avatarSource(value) {
+  if (Object.hasOwn(avatarNames, value)) return "./assets/avatars/" + value + ".svg";
+  if (typeof value === "string" && value.length <= 32000 &&
+      /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value)) return value;
+  return "";
+}
+
+function previewAvatar(value) {
+  selectedAvatar = value;
+  document.querySelector("#avatar-preview").src = avatarSource(value);
+  for (const button of presets.children) {
+    button.setAttribute("aria-pressed", String(button.value === value));
+  }
+  avatarFile.value = "";
+  avatarForm.querySelector("[type=submit]").disabled = false;
+  message("", false, avatarForm);
+}
+
+for (const [value, label] of Object.entries(avatarNames)) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.value = value;
+  button.title = label;
+  const img = new Image();
+  img.className = "avatar";
+  img.src = avatarSource(value);
+  img.alt = label;
+  button.append(img);
+  button.addEventListener("click", () => previewAvatar(value));
+  presets.append(button);
+}
+
+function avatarKey() {
+  return "genki.admin.avatar." + session.username.trim().toLowerCase();
+}
+
+function storeAvatar(value) {
+  try {
+    localStorage.setItem(avatarKey(), value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function loadAvatar(data) {
+  avatarSync = typeof data?.avatar === "string";
+  let value = data?.avatar;
+  if (avatarSource(value)) {
+    storeAvatar(value);
+  } else if (session) {
+    try { value = localStorage.getItem(avatarKey()); } catch { /* 仍可使用雲端頭像 */ }
+  }
+  previewAvatar(avatarSource(value) ? value : "chiikawa");
+  document.querySelector("#operator-avatar").src = avatarSource(selectedAvatar);
+  document.querySelector("#account-name").textContent = session?.username || "";
+}
+
+async function compressAvatar(file) {
+  const bitmap = await createImageBitmap(file);
+  try {
+    const side = Math.min(bitmap.width, bitmap.height);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 144;
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#fff4f7";
+    context.fillRect(0, 0, 144, 144);
+    context.imageSmoothingQuality = "high";
+    context.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, 144, 144);
+    for (const quality of [0.86, 0.7, 0.5]) {
+      const data = canvas.toDataURL("image/jpeg", quality);
+      if (avatarSource(data)) return data;
+    }
+    throw new Error("Image too large");
+  } finally {
+    bitmap.close();
+  }
+}
+
+avatarFile.addEventListener("change", async () => {
+  const file = avatarFile.files[0];
+  if (!file) return;
+  const submit = avatarForm.querySelector("[type=submit]");
+  submit.disabled = true;
+  message("正在處理圖片…", false, avatarForm);
+  try {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 10 * 1024 * 1024) {
+      throw new Error("Invalid image");
+    }
+    const value = await compressAvatar(file);
+    if (avatarFile.files[0] === file) previewAvatar(value);
+  } catch {
+    if (avatarFile.files[0] !== file) return;
+    avatarFile.value = "";
+    submit.disabled = false;
+    message("無法處理圖片，請選擇 10 MB 以內的 JPG、PNG 或 WebP。", true, avatarForm);
+  }
+});
 
 function saveUsername() {
   try {
@@ -167,6 +276,8 @@ function showReceipt({ createdCount, summary }) {
 
 function logout() {
   session = null;
+  loadAvatar(null);
+  document.querySelectorAll(".notice").forEach(node => { node.textContent = ""; });
   change.reset();
   add.reset();
   resetOrder(false);
@@ -217,11 +328,11 @@ function onSubmit(form, operation) {
     submit.textContent = form === entry ? "訂單寫入中…" : "處理中…";
     busy = true;
     controls.forEach(control => { control.disabled = true; });
-    message("處理中…");
+    message("處理中…", false, form);
     try {
       await operation(fields);
     } catch (error) {
-      message(error.message, true);
+      message(error.message, true, form);
     } finally {
       busy = false;
       submit.textContent = label;
@@ -238,6 +349,27 @@ onSubmit(login, async fields => {
   resetOrder(false);
   displaySession();
   saveUsername();
+  loadAvatar(data);
+});
+
+onSubmit(avatarForm, async () => {
+  const saved = storeAvatar(selectedAvatar);
+  const icon = document.querySelector("#operator-avatar");
+  if (saved) icon.src = avatarSource(selectedAvatar);
+  if (!avatarSync) {
+    if (!saved) throw new Error("無法儲存頭像，請確認瀏覽器儲存權限。");
+    message("已儲存於此瀏覽器。跨裝置同步需更新 Apps Script 並確認 admins 的 G 欄可用。", false, avatarForm);
+    return;
+  }
+  try {
+    const result = await send("save_avatar", { ...session, avatar: selectedAvatar });
+    if (result.avatar !== selectedAvatar) throw new Error("未收到頭像儲存確認。");
+    icon.src = avatarSource(selectedAvatar);
+    message("頭像已儲存，其他裝置下次登入時會同步。", false, avatarForm);
+  } catch (error) {
+    if (!saved) throw error;
+    throw new Error("僅儲存於此瀏覽器，尚未同步。請重試。" + error.message);
+  }
 });
 
 onSubmit(entry, async ({ month }) => {
@@ -260,11 +392,11 @@ onSubmit(change, async ({ oldPassword, newPassword, confirmation }) => {
   await send("change_password", { username: session.username, oldPassword, newPassword });
   session.password = newPassword;
   change.reset();
-  message("密碼已更新。");
+  message("密碼已更新。", false, change);
 });
 
 onSubmit(add, async fields => {
   const result = await send("add_admin", { ...session, ...fields });
   add.reset();
-  message("已新增管理員「" + result.newUsername + "」。");
+  message("已新增管理員「" + result.newUsername + "」。", false, add);
 });

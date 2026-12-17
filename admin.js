@@ -1,6 +1,12 @@
 "use strict";
 
 const login = document.querySelector("#login");
+const recovery = document.querySelector("#recovery");
+const requestReset = document.querySelector("#request-reset");
+const confirmReset = document.querySelector("#confirm-reset");
+const emailForm = document.querySelector("#email-form");
+const emailStatus = document.querySelector("#email-status");
+let emailOwner;
 const entry = document.querySelector("#create-order");
 const change = document.querySelector("#change-password");
 const add = document.querySelector("#add-admin");
@@ -270,6 +276,7 @@ function selectTab(button) {
     tab.setAttribute("aria-pressed", String(tab === button));
     document.getElementById(tab.getAttribute("aria-controls")).hidden = tab !== button;
   }
+  if (button.getAttribute("aria-controls") === "settings") loadEmail();
   message("");
   window.scrollTo(0, 0);
 }
@@ -765,6 +772,10 @@ function logout(reason = "") {
   query.reset();
   selectMode("buyer");
   loadAvatar(null);
+  emailOwner = null;
+  emailForm.reset();
+  emailForm.hidden = true;
+  emailStatus.textContent = "";
   document.querySelectorAll(".notice").forEach(node => { node.textContent = ""; });
   change.reset();
   add.reset();
@@ -779,7 +790,8 @@ document.querySelector("#logout").addEventListener("click", () => logout());
 
 async function send(action, fields) {
   const owner = session;
-  if (action !== "admin_login" && !adminSession.check()) throw new Error("請重新登入。");
+  const resetting = action === "request_password_reset" || action === "confirm_password_reset";
+  if (!resetting && action !== "admin_login" && !adminSession.check()) throw new Error("請重新登入。");
   if (!ORDER_CONFIG.apiUrl) throw new Error("請先設定管理服務網址。");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
@@ -812,7 +824,11 @@ async function send(action, fields) {
     throw new Error("登入已結束。");
   }
   if (data?.error === "missing_id") throw new Error("請先更新 Apps Script 的管理功能部署版本。");
+  if (data?.error === "unknown_action" && (resetting || action === "get_email" || action === "save_email")) {
+    throw new Error("請將 Apps Script 更新至支援電子郵件復原的版本。");
+  }
   if (data?.ok !== true) throw new Error(data?.message || "操作失敗，請稍後再試。");
+  if (resetting) return data;
   if (data.role !== "admin" || typeof data.username !== "string" ||
       data.username.toLowerCase() !== fields.username.trim().toLowerCase()) {
     throw new Error("無法確認管理員身分，請檢查 Apps Script 的部署版本。");
@@ -821,11 +837,12 @@ async function send(action, fields) {
 }
 
 function onSubmit(form, operation, button) {
+  const publicForm = form === login || form === requestReset || form === confirmReset;
   const target = button || form;
   target.addEventListener(button ? "click" : "submit", async event => {
     event.preventDefault();
     if (busy) return;
-    if (form !== login && !adminSession.check()) return;
+    if (!publicForm && !adminSession.check()) return;
     hidePasswords(form);
     const fields = button ? {} : Object.fromEntries(new FormData(form));
     const controls = document.querySelectorAll("button:enabled, input:enabled, textarea:enabled");
@@ -838,7 +855,7 @@ function onSubmit(form, operation, button) {
     try {
       await operation(fields);
     } catch (error) {
-      if (form === login || session) message(error.message, true, form);
+      if (publicForm || session) message(error.message, true, form);
     } finally {
       busy = false;
       submit.textContent = label;
@@ -873,6 +890,79 @@ onSubmit(login, async fields => {
   const warning = await saveLogin(account);
   await enterWorkspace(data, fields.password);
   if (!saved || warning) message((saved ? "" : persistenceWarning) + warning);
+});
+
+function showRecovery(step) {
+  hidePasswords();
+  login.hidden = Boolean(step);
+  recovery.hidden = !step;
+  requestReset.hidden = step !== requestReset;
+  confirmReset.hidden = step !== confirmReset;
+  document.querySelector("#login-title").textContent =
+    !step ? "管理員登入" : step === requestReset ? "忘記密碼" : "重設密碼";
+  message("");
+  message("", false, requestReset);
+  message("", false, confirmReset);
+  confirmReset.reset();
+  if (!step) requestReset.reset();
+  const input = step ? step.querySelector("input") : login.elements.password;
+  requestAnimationFrame(() => input.focus());
+}
+
+document.querySelector("#forgot-password").addEventListener("click", () => {
+  requestReset.elements.username.value = login.elements.username.value.trim();
+  showRecovery(requestReset);
+});
+document.querySelector("#back-to-login").addEventListener("click", () => showRecovery(null));
+document.querySelector("#retry-reset").addEventListener("click", () => showRecovery(requestReset));
+
+onSubmit(requestReset, async ({ username }) => {
+  username = username.trim();
+  if (!username) throw new Error("請輸入管理員帳號。");
+  await send("request_password_reset", { username });
+  requestReset.elements.username.value = username;
+  showRecovery(confirmReset);
+});
+
+onSubmit(confirmReset, async ({ code, resetPassword, resetConfirmation }) => {
+  if (!resetPassword.trim()) throw new Error("請輸入新密碼。");
+  if (resetPassword !== resetConfirmation) throw new Error("兩次輸入的新密碼不一致。");
+  const username = requestReset.elements.username.value.trim();
+  await send("confirm_password_reset", { username, code, newPassword: resetPassword });
+  // 只清除該帳號的舊密碼，不保存重設表單的密碼，也不自動登入。
+  if (rememberedPassword.read()?.username.toLowerCase() === username.toLowerCase()) rememberedPassword.remove();
+  autofilledFor = "";
+  rememberPassword.checked = false;
+  login.elements.username.value = username;
+  login.elements.password.value = "";
+  showRecovery(null);
+  message("密碼已重設，請使用新密碼登入。");
+});
+
+function displayEmail(email) {
+  emailStatus.textContent = email ? "已綁定 " + email : "尚未綁定信箱，忘記密碼時將無法收到驗證碼。";
+  emailForm.elements.email.value = email;
+  emailForm.hidden = false;
+}
+
+async function loadEmail() {
+  if (!session || emailOwner === session) return;
+  const owner = emailOwner = session;
+  emailStatus.textContent = "正在讀取復原信箱…";
+  try {
+    const data = await send("get_email", session);
+    if (session === owner) displayEmail(data.email);
+  } catch (error) {
+    if (session !== owner) return;
+    emailOwner = null;
+    emailStatus.textContent = error.message + " 請重新開啟帳號設定。";
+  }
+}
+
+onSubmit(emailForm, async ({ email }) => {
+  const data = await send("save_email", { ...session, email: email.trim() });
+  displayEmail(data.email);
+  message("復原信箱已儲存。", false, emailForm);
 });
 
 onSubmit(avatarForm, async () => {

@@ -95,6 +95,36 @@ main.wrap { max-width: 900px; padding-block: clamp(24px, 4vh, 48px); }
 }
 h2 { font-size: 1.45rem; margin-bottom: 20px; }
 .login h2 { text-align: center; }
+.text-action {
+  display: block;
+  margin: 0 auto;
+  min-height: 42px;
+  padding: 6px 14px;
+  border: none;
+  border-radius: 12px;
+  color: var(--rose);
+  background: transparent;
+  font-size: .93rem;
+  font-weight: 650;
+}
+.text-action:hover, .text-action:focus-visible { background: var(--blush); }
+#forgot-password, #retry-reset { margin-block: -12px; }
+#back-to-login { margin-top: 12px; color: var(--muted); }
+.recovery-tip {
+  padding: 12px 15px;
+  border-radius: 14px;
+  background: #fff3f7;
+  color: #79314e;
+  font-size: .92rem;
+  overflow-wrap: anywhere;
+}
+#recovery .notice { text-align: left; }
+#confirm-reset [name=code] { font-size: 1.2rem; text-align: center; letter-spacing: .35em; }
+#email-status { margin-bottom: 16px; }
+@media (min-width: 761px) {
+  #settings #email-form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+  #settings #email-form .primary { grid-column: auto; }
+}
 form, #avatar-form { display: grid; gap: 20px; max-width: none; }
 label { margin: 0; min-width: 0; }
 label input { display: block; margin-top: 6px; font-size: 1rem; font-weight: 400; }

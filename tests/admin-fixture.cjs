@@ -79,7 +79,20 @@ module.exports = function adminFixture(settings = {}) {
   };
   const cache = new Map();
   const stats = { opens: 0 };
+  const mail = [];
+  let now = Date.now();
   const context = vm.createContext({
+    Date: class extends Date {
+      static now() { return now; }
+      constructor(...args) { super(...(args.length ? args : [now])); }
+    },
+    MailApp: {
+      sendEmail(to, subject, body) {
+        assert.ok(lock.held);
+        if (stats.failMail) throw new Error("Mail unavailable");
+        mail.push({ to, subject, body });
+      },
+    },
     PropertiesService: { getScriptProperties: () => ({ getProperties: () => settings }) },
     LockService: { getScriptLock: () => lock },
     SpreadsheetApp: { openById() { stats.opens++; return book; }, flush: () => assert.ok(lock.held) },
@@ -103,5 +116,6 @@ module.exports = function adminFixture(settings = {}) {
     },
   });
   vm.runInContext(readFileSync(path.join(__dirname, "../google-apps-script/Code.gs"), "utf8"), context);
-  return { sheets, lock, cache, stats, post: parameter => context.doPost({ parameter }) };
+  return { sheets, lock, cache, stats, mail, advance: ms => { now += ms; },
+    post: parameter => context.doPost({ parameter }) };
 };

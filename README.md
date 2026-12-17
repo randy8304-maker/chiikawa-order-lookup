@@ -45,6 +45,13 @@ GitHub Pages 提供靜態前端，Google Apps Script 從私人試算表讀取訂
 
 管理員頭像會依帳號保存在瀏覽器。更新 Apps Script 後，管理員登入時會自動在 `admins` 工作表的空白 G 欄建立 `avatar` 表頭。儲存頭像後，其他瀏覽器下次登入同一帳號時會同步。若 G 欄已用於其他資料，系統會保留原資料，頭像僅存於本機。
 
+### 啟用管理員密碼復原
+
+1. 由部署者在 Apps Script 編輯器儲存新版程式碼，選取並執行 `authorizeRecoveryMail`，同意 [MailApp 寄信權限](https://developers.google.com/apps-script/reference/mail/mail-app)。這一步只查詢寄信配額，不會寄出信件。再依上方第 4 步更新既有部署，保留原本的 `/exec` 網址。
+2. 每位管理員登入後，進入「帳號設定 → 電子郵件設定」儲存自己的復原信箱。請核對地址，儲存時只檢查格式。第一次讀取或儲存信箱時會自動在 `admins` 右側新增缺少的 `email` 欄，通常是 H 欄。G 欄頭像和其他既有資料會保留。
+3. 忘記密碼時，輸入管理員帳號申請驗證碼。畫面會顯示相同的查信提示，以保護帳號資訊。未綁定信箱的帳號無法使用此功能。若未收到信，請檢查垃圾郵件、部署者授權、寄信配額與 Apps Script 執行紀錄。
+4. 每個帳號寄信間隔至少 60 秒，每小時最多 5 封。6 位數驗證碼最長有效 15 分鐘，重寄成功、輸錯 5 次、儲存信箱或更新密碼後舊碼失效。驗證碼摘要和限流計數使用 [Apps Script 快取](https://developers.google.com/apps-script/reference/cache/cache)，快取可能提早清除，屆時請重新申請。重設成功後，使用新密碼登入。
+
 ## 3. 連接網站並試查
 
 將部署網址填入 [config.js](config.js) 的 **`ORDER_CONFIG.apiUrl`**，提交並推送到 `main`。GitHub Pages 部署完成後即可在網站查詢。

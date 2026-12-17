@@ -703,6 +703,76 @@ async function checkDrafts(page, post, orders) {
   await page.click("#logout");
 }
 
+async function checkRecovery(page, mail) {
+  const email = "genki+test@example.com";
+  const password = "reset +& password";
+  const checkWidths = async () => {
+    for (const width of [320, 390, 761, 1280]) {
+      await page.setViewportSize({ width, height: 880 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+    }
+  };
+  await page.reload();
+  await page.fill("#login [name=username]", "kiki");
+  await page.fill("#login-password", "test +& password");
+  await page.check("#remember-password");
+  await page.click("#login [type=submit]");
+  await page.click("#account-settings");
+  await page.waitForSelector("#email-form");
+  assert.match(await page.textContent("#email-status"), /尚未綁定/);
+  await page.fill("#email-form input", email);
+  await checkWidths();
+  await page.click("#email-form button");
+  await page.waitForSelector('#email-form .notice:text("已儲存")');
+  await page.reload();
+  await page.click("#account-settings");
+  await page.waitForSelector("#email-form");
+  assert.equal(await page.inputValue("#email-form input"), email);
+  assert.ok((await page.textContent("#email-status")).includes(email));
+  await page.click("#logout");
+  await page.reload();
+  await page.waitForSelector("#login");
+  assert.equal(await page.inputValue("#login-password"), "test +& password");
+  await page.click("#forgot-password");
+  await page.click("#back-to-login");
+  await page.click("#forgot-password");
+  await page.fill("#request-reset input", "not_registered");
+  await page.click("#request-reset [type=submit]");
+  await page.waitForSelector("#confirm-reset");
+  assert.equal(mail.length, 0);
+  const generic = await page.textContent("#confirm-reset .recovery-tip");
+  await page.click("#retry-reset");
+  await page.fill("#request-reset input", "KIKI");
+  await page.press("#request-reset input", "Enter");
+  await page.waitForSelector("#confirm-reset");
+  assert.equal(await page.textContent("#confirm-reset .recovery-tip"), generic);
+  assert.equal(mail.length, 1);
+  assert.equal(mail[0].to, email);
+  const code = mail[0].body.match(/\b\d{6}\b/)[0];
+  await checkWidths();
+  await page.fill("#confirm-reset [name=code]", code === "000000" ? "111111" : "000000");
+  await page.fill("#reset-password", password);
+  await page.fill("#reset-confirm", "different");
+  await page.click("#confirm-reset [type=submit]");
+  await page.waitForSelector('#confirm-reset .error:text("不一致")');
+  await page.fill("#reset-confirm", password);
+  await page.click("#confirm-reset [type=submit]");
+  await page.waitForSelector('#confirm-reset .error:text("驗證碼錯誤")');
+  await page.fill("#confirm-reset [name=code]", code);
+  await page.press("#reset-confirm", "Enter");
+  await page.waitForSelector("#login");
+  assert.match(await page.textContent("#feedback"), /已重設/);
+  assert.equal(await remembered(page), null);
+  assert.equal(await page.inputValue("#login-password"), "");
+  assert.equal(await page.inputValue("#reset-password"), "");
+  assert.equal(await page.evaluate(() => localStorage.getItem("genki.admin.session")), null);
+  await page.fill("#login-password", password);
+  await page.click("#login [type=submit]");
+  await page.waitForSelector("#workspace");
+  assert.equal(await page.textContent("#operator"), "kiki");
+  await page.click("#logout");
+}
+
 async function checkSession(page) {
   const state = () => page.evaluate(() => JSON.parse(localStorage.getItem("genki.admin.session")));
   const idle = 30 * 60 * 1000;
@@ -803,7 +873,7 @@ async function checkSession(page) {
 }
 
 async function check(browser) {
-  const { post, sheets } = fixture();
+  const { post, sheets, mail } = fixture();
   for (let i = 1; i <= 50; i++) sheets.orders.rows.push(["Member" + String(i).padStart(2, "0"), "", "2025-03"]);
   for (const id of ["Kuma", "春", "夏", "秋", "冬", "桃", "櫻", "Kiki", "星", "月", " kIKI ", "Mika", "小八貓"]) {
     sheets.orders.rows.push([id, "", "2025-04"]);
@@ -991,12 +1061,14 @@ async function check(browser) {
   assert.equal(await page.locator("#query-buyer-suggestions li").count(), 0);
   assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes("Member01")), false);
   await checkDrafts(page, post, sheets.orders);
+  await checkRecovery(page, mail);
   await checkSession(page);
   assert.deepEqual(errors, []);
   console.log("PASS six WebP avatars, legacy SVG paths, preview, saved account icons and responsive sizing");
   console.log("PASS batch picker, exact/fuzzy reports, edit, cancellation, audit history, clipboard and fallback");
   console.log("PASS encrypted per-admin drafts, migration, tamper detection, F5, edits, retry and cleanup");
-  console.log("PASS five password toggles, keyboard, responsive layout, masking and no accidental form submission");
+  console.log("PASS recovery email, generic response, reset errors, removal of saved password and login");
+  console.log("PASS password toggles, keyboard, responsive layout, masking and no accidental form submission");
   console.log("PASS AES-GCM, legacy migration, tamper detection, password rotation and independent session expiry");
   console.log("PASS Enter login, reload, idle deadline, background expiry, manual and cross-tab logout");
   console.log("PASS brand navigation, autocomplete, local cache, fixed header coordinates, reports, avatars, HTTP 405, credentials and responsive layout");

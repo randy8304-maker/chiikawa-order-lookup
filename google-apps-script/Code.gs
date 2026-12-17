@@ -202,24 +202,144 @@ function adminAvatar_(sheet, row, params, success, cache, avatarKey) {
   return json_({ ...success, avatar });
 }
 
+// 部署者可在編輯器執行此函式完成寄信授權，不會寄出測試信。
+function authorizeRecoveryMail() {
+  return MailApp.getRemainingDailyQuota();
+}
+
+function validEmail_(email) {
+  if (!email || email.length > 254 || email.includes("..")) return false;
+  const [local, domain, extra] = email.split("@");
+  return extra === undefined && !!domain && local.length <= 64 &&
+    /^[a-z0-9_+%-][a-z0-9._+%-]*$/i.test(local) && !local.endsWith(".") &&
+    domain.includes(".") && domain.split(".").every(part =>
+      /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part));
+}
+
+// A:F 為帳號資料，G 保留給頭像。既有自訂欄位（含無表頭的資料）不移動。
+function emailColumn_(sheet, create) {
+  const last = sheet.getLastColumn();
+  const header = sheet.getRange(1, 1, 1, last).getValues()[0].map(v => String(v).trim().toLowerCase());
+  const index = header.indexOf("email");
+  if (index >= 0) return index >= 6 && index === header.lastIndexOf("email") ? index + 1 : 0;
+  if (!create) return 0;
+  const column = Math.max(8, last + 1);
+  const max = sheet.getMaxColumns();
+  if (column > max) sheet.insertColumnsAfter(max, column - max);
+  if (last < 7) sheet.getRange(1, 7, 1, 1).setValues([["avatar"]]);
+  sheet.getRange(1, column, 1, 1).setValues([["email"]]);
+  SpreadsheetApp.flush();
+  return column;
+}
+
+function accountEmail_(sheet, row, params, success, cache, resetKey) {
+  const saving = params.action === "save_email";
+  let email = String(params.email ?? "").trim();
+  if (saving && !validEmail_(email)) return error_("invalid_email", "請輸入有效的電子郵件地址。");
+  const column = emailColumn_(sheet, true);
+  if (!column) return error_("email_schema", "請確認 admins 只有一個 email 欄位。");
+  const cell = sheet.getRange(row, column, 1, 1);
+  if (saving) {
+    cache.removeAll([resetKey]);
+    cell.setNumberFormat("@").setValues([[email]]);
+    sheet.getRange(row, 6, 1, 1).setValues([[new Date()]]);
+    SpreadsheetApp.flush();
+  } else {
+    email = String(cell.getValues()[0][0] ?? "").trim();
+    if (!validEmail_(email)) email = "";
+  }
+  return json_({ ...success, email });
+}
+
+// 兩種改密碼流程都保留建立時間、頭像與信箱，並撤銷舊憑證與驗證碼。
+function replacePassword_(sheet, row, admin, password, cache, listKey, avatarKey) {
+  const updated = adminRow_(admin[0], password, admin[4]);
+  cache.removeAll([listKey, listKey + ":ready", avatarKey, avatarKey + ":reset"]);
+  sheet.getRange(row, 2, 1, 5).setValues([updated.slice(1)]);
+  SpreadsheetApp.flush();
+}
+
+function passwordRecovery_(params, settings, cache, listKey, avatarKey, key) {
+  const request = params.action === "request_password_reset";
+  const success = () => json_({ ok: true, status: "success" });
+  const reject = () => error_("invalid_reset", "驗證碼錯誤或已失效，請確認帳號或重新申請。");
+  const resetKey = avatarKey + ":reset";
+  const now = Date.now();
+  const state = JSON.parse(cache.get(resetKey) || "null");
+  if (!request && (!state || now >= state.expiresAt)) {
+    if (state) cache.removeAll([resetKey]);
+    return reject();
+  }
+  // 公開端點不建立帳號、分頁或表頭，收件者僅取自試算表。
+  const sheet = orderBook_(settings).getSheetByName("admins");
+  const count = sheet ? sheet.getLastRow() - 1 : 0;
+  if (!key || count < 1) return request ? success() : reject();
+  const column = emailColumn_(sheet, false);
+  const header = sheet.getRange(1, 1, 1, 6).getValues()[0];
+  if (!column || !ADMIN_COLUMNS.every((v, i) => header[i] === v)) return request ? success() : reject();
+  const admins = sheet.getRange(2, 1, count, 6).getValues();
+  const emails = sheet.getRange(2, column, count, 1).getValues();
+  const names = admins.map(row => String(row[0]).trim().toLowerCase());
+  const index = names.indexOf(key);
+  const admin = admins[index];
+  const email = String(emails[index]?.[0] ?? "").trim();
+  if (!admin || index !== names.lastIndexOf(key) || admin[3] !== "admin" || !admin[1] || !admin[2] ||
+      !validEmail_(email)) return request ? success() : reject();
+
+  const proof = code => digest_(JSON.stringify([key, email, admin[1], admin[2], code]));
+  if (request) {
+    const rateKey = resetKey + ":sent";
+    const sent = JSON.parse(cache.get(rateKey) || "[]").filter(at => now - at < 3600000);
+    if (sent.length >= 5 || (sent.length && now - sent[sent.length - 1] < 60000)) return success();
+    cache.put(rateKey, JSON.stringify([...sent, now]), 3600);
+    const random = digest_(Utilities.getUuid() + Utilities.getUuid());
+    const number = parseInt(random.slice(0, 12), 16) % 1000000;
+    let code = String(number).padStart(6, "0");
+    if (state && state.proof === proof(code)) code = String((number + 1) % 1000000).padStart(6, "0");
+    try {
+      MailApp.sendEmail(email, "Genki 登單系統｜重設密碼驗證碼",
+        "你的驗證碼為 " + code + "，15 分鐘內有效，請勿轉交他人。\n若非本人申請，請忽略這封信。");
+      cache.put(resetKey, JSON.stringify({ proof: proof(code), expiresAt: now + 900000, attempts: 5 }), 900);
+    } catch {
+      console.error("密碼復原信寄送或驗證碼儲存失敗，請檢查 MailApp 授權和配額。");
+    }
+    return success();
+  }
+  const code = String(params.code ?? "").trim();
+  if (!/^\d{6}$/.test(code) || proof(code) !== state.proof) {
+    if (--state.attempts <= 0) cache.removeAll([resetKey]);
+    else cache.put(resetKey, JSON.stringify(state), Math.ceil((state.expiresAt - now) / 1000));
+    return reject();
+  }
+  const password = String(params.newPassword ?? "");
+  if (!password.trim() || digest_(admin[2] + ":" + password) === admin[1]) {
+    return error_("invalid_password", "請輸入與目前密碼不同的新密碼。");
+  }
+  replacePassword_(sheet, index + 2, admin, password, cache, listKey, avatarKey);
+  return success();
+}
+
 function handleAdmin_(params) {
   const { action } = params;
+  const recovery = action === "request_password_reset" || action === "confirm_password_reset";
+  const emailAction = action === "get_email" || action === "save_email";
   const manage = ["update_order", "cancel_order", "get_order_history"].includes(action);
-  if (!manage && !["admin_login", "create_order", "query_orders", "get_buyer_suggestions", "change_password", "add_admin", "save_avatar"].includes(action)) {
+  if (!recovery && !emailAction && !manage && !["admin_login", "create_order", "query_orders", "get_buyer_suggestions", "change_password", "add_admin", "save_avatar"].includes(action)) {
     return error_("unknown_action", "不支援的操作。");
   }
   const key = String(params.username ?? "").trim().toLowerCase();
   const password = action === "change_password" ? params.oldPassword : params.password;
   const denied = () => error_("invalid_credentials", "管理員帳號或密碼有誤。");
-  if (!key || !password) return denied();
+  if (!recovery && (!key || !password)) return denied();
 
   const settings = PropertiesService.getScriptProperties().getProperties();
   const cache = CacheService.getScriptCache();
   const listKey = "admins:v1:" + spreadsheetId_(settings);
   const readyKey = listKey + ":ready";
   // 修改帳號時直接讀取最新列序與建立時間，避免用快取的列號覆寫其他帳號。
-  const editing = action === "change_password" || action === "add_admin" || action === "save_avatar";
+  const editing = emailAction || action === "change_password" || action === "add_admin" || action === "save_avatar";
   const avatarKey = listKey + ":avatar:" + digest_(key);
+  if (recovery) return passwordRecovery_(params, settings, cache, listKey, avatarKey, key);
   const cachedAvatar = action === "admin_login" ? cache.get(avatarKey) : null;
   // 頭像快取失效時重新核對帳號所在列，避免試算表排序後讀到別人的頭像。
   const cached = !editing && (action !== "admin_login" || cachedAvatar) && cache.get(listKey);
@@ -246,10 +366,11 @@ function handleAdmin_(params) {
   const usernames = admins.map(row => String(row[0]).trim().toLowerCase());
   const index = usernames.indexOf(key);
   if (index < 0 || index !== usernames.lastIndexOf(key)) return denied();
-  const [username, hash, salt, role, createdAt] = admins[index];
+  const [username, hash, salt, role] = admins[index];
   if (role !== "admin" || !salt || digest_(salt + ":" + password) !== hash) return denied();
 
   const success = { ok: true, status: "success", username: String(username), role };
+  if (emailAction) return accountEmail_(sheet, index + 2, params, success, cache, avatarKey + ":reset");
   if (action === "admin_login") success.supportsBatchName = true;
   if (action === "admin_login" || action === "save_avatar") {
     if (cached) return json_({ ...success, avatar: JSON.parse(cachedAvatar) });
@@ -265,10 +386,7 @@ function handleAdmin_(params) {
     if (!newPassword.trim() || newPassword === password) {
       return error_("invalid_password", "請輸入與目前密碼不同的新密碼。");
     }
-    const updated = adminRow_(username, newPassword, createdAt);
-    cache.removeAll([listKey, readyKey, avatarKey]);
-    sheet.getRange(index + 2, 2, 1, 5).setValues([updated.slice(1)]);
-    SpreadsheetApp.flush();
+    replacePassword_(sheet, index + 2, admins[index], newPassword, cache, listKey, avatarKey);
     return json_(success);
   }
 

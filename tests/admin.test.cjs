@@ -3,6 +3,114 @@ const assert = require("node:assert/strict");
 const fixture = require("./admin-fixture.cjs");
 
 const login = { action: "admin_login", username: "KiKi", password: "0000" };
+const email = "owner+genki@example.com";
+const bind = { ...login, action: "save_email", email };
+const request = { action: "request_password_reset", username: " kiki " };
+const reset = { action: "confirm_password_reset", username: "KIKI", newPassword: "new+password 123" };
+const codeOf = mail => mail.body.match(/\b\d{6}\b/)[0];
+
+test("復原信箱只供本人存取，保留頭像與自訂欄位並拒絕多收件者", () => {
+  const { post, sheets } = fixture();
+  post({ ...login, action: "save_avatar", avatar: "usagi" });
+  const rows = sheets.admins.rows;
+  rows[0][7] = "notes";
+  rows[1][7] = "保留";
+  const get = { ...login, action: "get_email" };
+  assert.equal(post(get).email, "");
+  assert.deepEqual(rows[0].slice(6), ["avatar", "notes", "email"]);
+  assert.equal(post({ ...bind, email: " " + email + " ", newUsername: "Harrison" }).email, email);
+  assert.deepEqual(rows[1].slice(6), ["usagi", "保留", email]);
+  for (const value of ["", "abc", "a@b", "a..b@c.tw", "a@b.co,c@d.co", "=a@b.co", "a@b.co\nBcc:x@y.co"]) {
+    assert.equal(post({ ...bind, email: value }).error, "invalid_email");
+  }
+  assert.equal(post(get).email, email);
+  assert.equal(post({ ...get, username: "Harrison" }).email, "");
+  assert.equal(post({ ...bind, email: "other@example.com" }).email, "other@example.com");
+  assert.equal(rows[0].length, 9);
+  assert.equal(post(login).email, undefined);
+  assert.equal(post({ buyerId: "kiki" }).email, undefined);
+});
+
+test("公開寄信回應一致，不接受外部指定收件者，重設後舊密碼與驗證碼立即失效", () => {
+  const { post, sheets, cache, mail } = fixture();
+  const generic = { ok: true, status: "success" };
+  assert.deepEqual(post(request), generic);
+  assert.equal(sheets.admins, undefined);
+  post(login);
+  assert.deepEqual(post(request), generic);
+  post(bind);
+  const before = [...sheets.admins.rows[1]];
+  assert.deepEqual(post({ ...request, username: "missing" }), generic);
+  assert.deepEqual(post({ ...request, email: "fake@example.org" }), generic);
+  assert.deepEqual(post(request), generic);
+  assert.equal(mail.length, 1);
+  assert.equal(mail[0].to, email);
+  const code = codeOf(mail[0]);
+  assert.match(mail[0].body, /15 分鐘/);
+  assert.ok(!mail[0].body.replace(code, "").includes(login.password));
+  assert.ok(![...cache.values()].some(value => value.includes('"' + code + '"')));
+  const wrong = code === "123456" ? "123457" : "123456";
+  const denied = post({ ...reset, code: wrong });
+  assert.equal(denied.error, "invalid_reset");
+  assert.deepEqual(post({ ...reset, username: "missing", code }), denied);
+  assert.deepEqual(post({ ...reset, username: "Harrison", code }), denied);
+  assert.equal(post({ ...reset, newPassword: login.password, code }).error, "invalid_password");
+  assert.deepEqual(post({ ...reset, code }), generic);
+  assert.deepEqual(post({ ...reset, code }), denied);
+  const after = sheets.admins.rows[1];
+  assert.notEqual(after[2], before[2]);
+  assert.match(after[1], /^[0-9a-f]{64}$/);
+  assert.equal(after[4], before[4]);
+  assert.equal(after[7], email);
+  assert.ok(!JSON.stringify(sheets.admins.rows).includes(reset.newPassword));
+  assert.equal(post(login).error, "invalid_credentials");
+  assert.equal(post({ ...login, password: reset.newPassword }).ok, true);
+});
+
+test("驗證碼滿 15 分鐘、輸錯五次、重寄、改信箱或改密碼均失效", () => {
+  for (const scenario of ["expire", "fail", "resend", "email", "password"]) {
+    const { post, mail, advance } = fixture();
+    post(bind);
+    post(request);
+    const code = codeOf(mail[0]);
+    if (scenario === "expire") {
+      advance(899999);
+      post({ ...reset, code: "x" });
+      advance(1);
+    }
+    if (scenario === "fail") {
+      for (let i = 0; i < 5; i++) assert.equal(post({ ...reset, code: "bad" }).error, "invalid_reset");
+    }
+    if (scenario === "resend") {
+      advance(60000);
+      post(request);
+      assert.equal(mail.length, 2);
+      assert.notEqual(codeOf(mail[1]), code);
+    }
+    if (scenario === "email") post({ ...bind, email: "new@example.org" });
+    if (scenario === "password") post({ ...login, action: "change_password", oldPassword: "0000", newPassword: "changed" });
+    assert.equal(post({ ...reset, code }).error, "invalid_reset", scenario);
+  }
+});
+
+test("每小時限制五封，郵件服務失敗時回應不洩漏帳號", () => {
+  const { post, mail, advance, stats } = fixture();
+  post(bind);
+  const unknown = post({ ...request, username: "nobody" });
+  for (let i = 0; i < 6; i++) {
+    assert.deepEqual(post(request), unknown);
+    advance(60000);
+  }
+  assert.equal(mail.length, 5);
+  advance(3600000);
+  stats.failMail = true;
+  assert.deepEqual(post(request), unknown);
+  assert.equal(mail.length, 5);
+  advance(60000);
+  stats.failMail = false;
+  post(request);
+  assert.equal(mail.length, 6);
+});
 const order = {
   username: "kiki", password: "0000", action: "create_order",
   buyerId: " 007 ", name: "吉伊卡哇吊飾", month: "2026-11", quantity: "2",
@@ -27,7 +135,7 @@ test("首次管理請求建立兩組帳號，大小寫不影響登入，密碼�
 test("管理操作均拒絕密碼錯誤，管理員與訂單資料完整", () => {
   const { post, sheets } = fixture();
   for (const action of ["admin_login", "create_order", "query_orders", "get_buyer_suggestions", "change_password", "add_admin", "save_avatar",
-    "update_order", "cancel_order", "get_order_history"]) {
+    "update_order", "cancel_order", "get_order_history", "get_email", "save_email"]) {
     const result = post({ ...order, action, password: "wrong", oldPassword: "wrong", newPassword: "new", newUsername: "New" });
     assert.equal(result.error, "invalid_credentials");
   }

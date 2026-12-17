@@ -23,6 +23,7 @@ const rememberedKey = "genki.admin.username";
 const passwordKey = "genki.admin.password";
 const currency = new Intl.NumberFormat("zh-TW", { style: "currency", currency: "TWD" });
 let session = null;
+let supportsBatchName = false;
 let busy = false;
 let requestId;
 
@@ -204,6 +205,112 @@ function displaySession() {
 
 const buyerInput = entry.elements.buyerIds;
 const itemList = document.querySelector("#items");
+const query = document.querySelector("#query-orders");
+const resultArea = document.querySelector("#report-result");
+const modeButtons = document.querySelectorAll(".report-modes button");
+let queryMode = "buyer";
+
+function clearReport() {
+  resultArea.replaceChildren();
+  message("", false, query);
+}
+
+function selectMode(mode) {
+  queryMode = mode;
+  const buyer = mode === "buyer";
+  for (const button of modeButtons) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+  document.querySelector("#buyer-filter").hidden = !buyer;
+  document.querySelector("#batch-filter").hidden = buyer;
+  query.elements.buyerId.disabled = !buyer;
+  query.elements.month.disabled = buyer;
+  query.elements.batchName.disabled = buyer;
+  query.querySelector(".filter-note").hidden = buyer;
+  clearReport();
+}
+
+modeButtons.forEach(button => button.addEventListener("click", () => selectMode(button.dataset.mode)));
+query.addEventListener("input", clearReport);
+selectMode("buyer");
+
+function reportNode(tag, text) {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+function reportTable(title, labels, rows) {
+  const card = reportNode("section");
+  card.className = "panel";
+  const table = reportNode("table");
+  table.setAttribute("aria-label", title);
+  const head = table.createTHead().insertRow();
+  for (const label of labels) {
+    const th = reportNode("th", label);
+    th.scope = "col";
+    head.append(th);
+  }
+  const body = table.createTBody();
+  for (const values of rows) {
+    const line = body.insertRow();
+    values.forEach((value, i) => {
+      const cell = line.insertCell();
+      cell.dataset.label = labels[i];
+      const content = reportNode("span", value);
+      if (labels[i] === "狀態") content.className = value === "已結案" ? "closed" : "open";
+      cell.append(content);
+    });
+  }
+  card.append(reportNode("h2", title), table);
+  resultArea.append(card);
+}
+
+function renderReport(data) {
+  const { summary, orders, products, buyers } = data;
+  if (!summary.count) {
+    message("查無符合條件的訂單，請確認查詢條件。", false, query);
+    return;
+  }
+  const byBuyer = queryMode === "buyer";
+  const money = value => value == null ? "—" : currency.format(value);
+  const metrics = byBuyer ? [
+    ["總訂單筆數", summary.count + " 筆"], ["總金額", money(summary.amount)],
+    ["已收訂金", money(summary.deposit)], ["待收尾款", money(summary.outstanding)],
+  ] : [
+    ["總金額", money(summary.amount)], ["總訂金", money(summary.deposit)], ["總尾款", money(summary.balance)],
+    ["買家人數", summary.buyerCount + " 位"], ["商品總件數", summary.quantity + " 件"],
+  ];
+  const card = reportNode("section");
+  card.className = "panel report-summary";
+  card.append(reportNode("h2", byBuyer ? "買家 · " + data.buyerId : "開團統計"));
+  if (!byBuyer) card.append(reportNode("p", data.batches.join("、")));
+  const list = reportNode("dl");
+  for (const [label, value] of metrics) {
+    const pair = reportNode("div");
+    pair.append(reportNode("dt", label), reportNode("dd", value));
+    list.append(pair);
+  }
+  card.append(list);
+  if (byBuyer) card.append(reportNode("p", "待收尾款只計入未結案訂單。"));
+  if (summary.incomplete) card.append(reportNode("p", "部分數量或金額空白或格式異常，統計已略過這些欄位，請核對試算表。"));
+  resultArea.append(card);
+
+  if (byBuyer) {
+    reportTable("買家訂單清單", ["開團月份／批次", "商品名稱", "數量", "總金額", "訂金", "尾款", "狀態"],
+      orders.map(o => [
+        [o.month || "月份未填", o.batchName].filter(Boolean).join("\n"), o.name || "未命名商品", o.quantity ?? "—",
+        money(o.amount), money(o.deposit), money(o.balance), o.status === "closed" ? "已結案" : "未完成",
+      ]));
+  } else {
+    reportTable("商品採購彙總表", ["商品名稱", "總數量", "總金額"],
+      products.map(p => [p.name || "未命名商品", p.quantity, money(p.amount)]));
+    reportTable("買家訂單明細表", ["買家社團 ID", "商品與數量", "個人小計", "訂金", "尾款"],
+      buyers.map(b => [
+        b.buyerId, b.items.map(item => (item.name || "未命名商品") + " × " + (item.quantity ?? "—")).join("\n"),
+        money(b.amount), money(b.deposit), money(b.balance),
+      ]));
+  }
+  message("共查到 " + summary.count + " 筆訂單。", false, query);
+}
 
 function parseBuyers() {
   const unique = new Map();
@@ -273,7 +380,9 @@ document.querySelector("#add-item").addEventListener("click", () => {
 
 function resetOrder(keepMonth) {
   const month = entry.elements.month.value;
+  const batchName = entry.elements.batchName.value;
   entry.reset();
+  if (keepMonth) entry.elements.batchName.value = batchName;
   entry.elements.month.value = keepMonth ? month :
     new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit" }).format(new Date());
   requestId = crypto.randomUUID();
@@ -295,7 +404,9 @@ function showReceipt({ createdCount, summary }) {
   const { buyerIds, month, items } = summary;
   receipt.querySelector("h2").textContent = "已登記 " + createdCount + " 筆訂單";
   const fields = [
-    ["開團月份", month], ["買家（" + buyerIds.length + " 位）", buyerIds.join("、")],
+    ["開團月份", month],
+    ...(summary.batchName ? [["開團名稱／批次", summary.batchName]] : []),
+    ["買家（" + buyerIds.length + " 位）", buyerIds.join("、")],
     ...items.map((item, i) => ["商品 " + (i + 1), [
       item.name + " × " + item.quantity, "總金額 " + currency.format(item.amount),
       "訂金 " + currency.format(item.deposit), "尾款 " + currency.format(item.balance),
@@ -316,6 +427,8 @@ function showReceipt({ createdCount, summary }) {
 
 function logout() {
   session = null;
+  query.reset();
+  selectMode("buyer");
   loadAvatar(null);
   document.querySelectorAll(".notice").forEach(node => { node.textContent = ""; });
   change.reset();
@@ -370,7 +483,7 @@ function onSubmit(form, operation, button) {
     const controls = document.querySelectorAll("button:enabled, input:enabled, textarea:enabled");
     const submit = button || form.querySelector("[type=submit]");
     const label = submit.textContent;
-    submit.textContent = form === entry ? "訂單寫入中…" : "處理中…";
+    submit.textContent = form === entry ? "訂單寫入中…" : form === query ? "查詢中…" : "處理中…";
     busy = true;
     controls.forEach(control => { control.disabled = true; });
     message("處理中…", false, form);
@@ -389,6 +502,7 @@ function onSubmit(form, operation, button) {
 onSubmit(login, async fields => {
   const data = await send("admin_login", fields);
   session = { username: data.username, password: fields.password };
+  supportsBatchName = data.supportsBatchName === true;
   autofilledFor = "";
   login.elements.username.value = data.username;
   login.elements.password.value = "";
@@ -418,18 +532,33 @@ onSubmit(avatarForm, async () => {
   }
 }, saveAvatar);
 
-onSubmit(entry, async ({ month }) => {
+onSubmit(query, async fields => {
+  resultArea.replaceChildren();
+  if (!supportsBatchName) throw new Error("請先將 Apps Script 的現有部署更新至支援訂單查詢的新版本，再重新登入。");
+  const filters = queryMode === "buyer" ? { buyerId: fields.buyerId.trim() } :
+    { month: fields.month, batchName: fields.batchName.trim() };
+  if (!Object.values(filters).some(Boolean)) throw new Error("請輸入買家社團 ID，或填寫開團月份或批次名稱。");
+  const result = await send("query_orders", { ...session, mode: queryMode, ...filters });
+  renderReport(result);
+});
+
+onSubmit(entry, async ({ month, batchName }) => {
+  batchName = batchName.trim();
+  if (batchName && !supportsBatchName) {
+    throw new Error("尚未送出。請更新 Apps Script 部署並重新登入，以儲存開團批次。");
+  }
   const buyerIds = parseBuyers();
   const items = Array.from(itemList.children, row =>
     Object.fromEntries(Array.from(row.querySelectorAll("input"), input => [input.name, input.value]))
   );
   const result = await send("create_order", {
-    ...session, requestId, month, buyerIds: JSON.stringify(buyerIds), items: JSON.stringify(items),
+    ...session, requestId, month, batchName, buyerIds: JSON.stringify(buyerIds), items: JSON.stringify(items),
   });
   if (!result.summary || result.createdCount !== buyerIds.length * items.length) {
     throw new Error("無法確認登記筆數，請先核對試算表。");
   }
   message("");
+  clearReport();
   showReceipt(result);
 });
 

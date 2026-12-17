@@ -203,7 +203,7 @@ function adminAvatar_(sheet, row, params, success, cache, avatarKey) {
 
 function handleAdmin_(params) {
   const { action } = params;
-  if (!["admin_login", "create_order", "change_password", "add_admin", "save_avatar"].includes(action)) {
+  if (!["admin_login", "create_order", "query_orders", "change_password", "add_admin", "save_avatar"].includes(action)) {
     return error_("unknown_action", "不支援的操作。");
   }
   const key = String(params.username ?? "").trim().toLowerCase();
@@ -248,11 +248,13 @@ function handleAdmin_(params) {
   if (role !== "admin" || !salt || digest_(salt + ":" + password) !== hash) return denied();
 
   const success = { ok: true, status: "success", username: String(username), role };
+  if (action === "admin_login") success.supportsBatchName = true;
   if (action === "admin_login" || action === "save_avatar") {
     if (cached) return json_({ ...success, avatar: JSON.parse(cachedAvatar) });
     return adminAvatar_(sheet, index + 2, params, success, cache, avatarKey);
   }
   if (action === "create_order") return createOrder_(book || orderBook_(settings), params, success);
+  if (action === "query_orders") return queryOrders_(book || orderBook_(settings), params, success);
 
   if (action === "change_password") {
     const newPassword = String(params.newPassword ?? "");
@@ -304,8 +306,21 @@ function orderItem_(item) {
     balance: (amount - deposit) / 100 };
 }
 
+// 舊訂單只有 A:K。擴充欄位按表頭辨識，避免把其他用途的 L 欄當作批次。
+function batchColumn_(header) {
+  let column = 0;
+  for (let i = 0; i < header.length; i++) {
+    if (!["batchName", "開團名稱／批次", "開團名稱/批次"].includes(String(header[i]).trim())) continue;
+    if (column) return -1;
+    column = i + 1;
+  }
+  return column;
+}
+
 function createOrder_(book, params, success) {
   const month = String(params.month ?? "").trim();
+  const batchName = String(params.batchName ?? "").trim();
+  if (batchName.startsWith("=")) return error_("invalid_batch", "開團名稱不可用等號開頭。");
   const invalid = () => error_("invalid_order", "請檢查社團 ID、商品、月份、數量與金額，訂金不可超過總金額。");
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return invalid();
 
@@ -330,11 +345,14 @@ function createOrder_(book, params, success) {
 
   const sheet = book.getSheetByName("orders");
   if (!sheet) return error_("orders_missing", "找不到 orders 工作表。");
-  const header = sheet.getRange(1, 1, 1, ORDER_COLUMNS.length).getValues()[0];
+  const lastColumn = sheet.getLastColumn();
+  const header = sheet.getRange(1, 1, 1, Math.max(lastColumn, ORDER_COLUMNS.length)).getValues()[0];
   if (!ORDER_COLUMNS.every((key, index) => String(header[index]).trim() === key)) {
     return error_("order_schema", "請先確認 orders 前 11 欄與訂單範本順序一致。");
   }
 
+  let batchColumn = batchColumn_(header);
+  if (batchColumn < 0) return error_("order_schema", "請確認 orders 只有一個批次欄位。");
   const rows = [];
   for (const id of buyerIds) {
     for (const item of items) {
@@ -342,11 +360,17 @@ function createOrder_(book, params, success) {
     }
   }
   const summary = { month, buyerIds, items };
+  if (batchName) summary.batchName = batchName;
   // 回應遺失時，同一表單重試沿用原請求編號。下一筆即使內容相同也使用新編號。
   const cache = CacheService.getScriptCache();
-  const payload = rows.length === 1 ? rows[0] : summary;
+  const payload = rows.length === 1 && !batchName ? rows[0] : summary;
   const receipt = params.requestId && digest_(JSON.stringify([success.username, params.requestId, payload]));
   if (!receipt || !cache.get(receipt)) {
+    if (!batchColumn) {
+      batchColumn = lastColumn + 1;
+      if (batchColumn > sheet.getMaxColumns()) sheet.insertColumnAfter(lastColumn);
+      sheet.getRange(1, batchColumn, 1, 1).setValues([["batchName"]]);
+    }
     const startRow = sheet.getLastRow() + 1;
     const maxRows = sheet.getMaxRows();
     const extraRows = startRow + rows.length - 1 - maxRows;
@@ -354,11 +378,103 @@ function createOrder_(book, params, success) {
     sheet.getRange(startRow, 1, rows.length, 1).setNumberFormat("@");
     sheet.getRange(startRow, 3, rows.length, 1).setNumberFormat("@");
     sheet.getRange(startRow, 5, rows.length, 1).setNumberFormat("@");
-    sheet.getRange(startRow, 1, rows.length, 11).setValues(rows);
+    if (batchName) {
+      sheet.getRange(startRow, batchColumn, rows.length, 1).setNumberFormat("@");
+      // 僅寫入最後一筆資料下方的全新列，保留既有欄位與列。
+      for (const row of rows) {
+        while (row.length < batchColumn - 1) row.push("");
+        row.push(batchName);
+      }
+    }
+    sheet.getRange(startRow, 1, rows.length, rows[0].length).setValues(rows);
     SpreadsheetApp.flush();
     if (receipt) cache.put(receipt, "saved", 21600);
   }
   const result = { ...success, createdCount: rows.length, summary };
-  if (rows.length === 1) result.order = { buyerId: buyerIds[0], month, ...items[0] };
+  if (rows.length === 1) result.order = { buyerId: buyerIds[0], month, batchName, ...items[0] };
   return json_(result);
+}
+
+function queryOrders_(book, params, success) {
+  const byBuyer = params.mode === "buyer";
+  const buyerKey = String(params.buyerId ?? "").trim().toLowerCase();
+  const month = String(params.month ?? "").trim();
+  const keyword = String(params.batchName ?? "").trim().toLowerCase();
+  if (byBuyer ? !buyerKey : params.mode !== "batch" || (!month && !keyword) ||
+      (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month))) {
+    return error_("invalid_filter", "請輸入買家社團 ID，或指定開團月份或批次名稱。");
+  }
+
+  const sheet = book.getSheetByName("orders");
+  if (!sheet) return error_("orders_missing", "找不到 orders 工作表。");
+  const [header, ...rows] = sheet.getDataRange().getValues();
+  const columns = header.map(value => String(value).trim());
+  const batchColumn = batchColumn_(columns);
+  const col = {};
+  // 僅允許管理報表所需的欄位。驗證碼、物流編號和自訂備註皆不傳回。
+  for (const field of ["buyerId", "month", "status", "name", "quantity", "amount", "deposit", "balance"]) {
+    const index = columns.indexOf(field);
+    if (index < 0 || index !== columns.lastIndexOf(field) || batchColumn < 0) {
+      return error_("order_schema", "請檢查 orders 工作表的欄位名稱是否缺漏或重複。");
+    }
+    col[field] = index;
+  }
+  const orders = [];
+  for (const row of rows) {
+    const id = cellText_(row[col.buyerId]).trim();
+    if (!id || (byBuyer && id.toLowerCase() !== buyerKey)) continue;
+    const orderMonth = normalizeMonth_(row[col.month]);
+    const batchName = batchColumn ? cellText_(row[batchColumn - 1]).trim() : "";
+    if (!byBuyer && ((month && orderMonth !== month) ||
+        (keyword && !batchName.toLowerCase().includes(keyword)))) continue;
+    const quantity = number_(row[col.quantity]);
+    orders.push({
+      buyerId: id, month: orderMonth, batchName,
+      status: cellText_(row[col.status]).trim().toLowerCase() === "closed" ? "closed" : "open",
+      name: cellText_(row[col.name]).trim(),
+      quantity: Number.isSafeInteger(quantity) && quantity > 0 ? quantity : null,
+      amount: number_(row[col.amount]), deposit: number_(row[col.deposit]), balance: number_(row[col.balance]),
+    });
+  }
+  const summary = {
+    count: orders.length, ...orderTotals_(orders),
+    incomplete: orders.some(o => [o.quantity, o.amount, o.deposit, o.balance].includes(null)),
+  };
+  if (byBuyer) {
+    summary.outstanding = orderTotals_(orders.filter(o => o.status !== "closed")).balance;
+    const buyerId = orders.length ? orders[0].buyerId : params.buyerId.trim();
+    orders.sort((a, b) => b.month.localeCompare(a.month));
+    return json_({ ...success, buyerId, summary, orders });
+  }
+
+  const products = new Map();
+  const buyers = new Map();
+  const batches = new Set();
+  for (const order of orders) {
+    const key = order.buyerId.toLowerCase();
+    if (!buyers.has(key)) buyers.set(key, []);
+    buyers.get(key).push(order);
+    if (!products.has(order.name)) products.set(order.name, []);
+    products.get(order.name).push(order);
+    batches.add([order.month, order.batchName || "未命名批次"].filter(Boolean).join(" · "));
+  }
+  summary.buyerCount = buyers.size;
+  summary.quantity = orders.reduce((sum, o) => sum + (o.quantity || 0), 0);
+  return json_({
+    ...success, summary, batches: Array.from(batches),
+    products: Array.from(products, ([name, lines]) => ({
+      name, quantity: lines.reduce((sum, o) => sum + (o.quantity || 0), 0),
+      amount: orderTotals_(lines).amount,
+    })),
+    buyers: Array.from(buyers.values(), lines => ({
+      buyerId: lines[0].buyerId, ...orderTotals_(lines),
+      items: lines.map(({ name, quantity }) => ({ name, quantity })),
+    })),
+  });
+}
+
+function orderTotals_(orders) {
+  // 以分加總，避免小數金額累計誤差。
+  const total = field => orders.reduce((sum, row) => sum + Math.round((row[field] || 0) * 100), 0) / 100;
+  return { amount: total("amount"), deposit: total("deposit"), balance: total("balance") };
 }

@@ -9,9 +9,9 @@
   <title>Genki 登單系統</title>
   <link rel="icon" type="image/jpeg" href="./genki-logo.jpg">
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./admin.css?v=avatar-save-2">
+  <link rel="stylesheet" href="./admin.css?v=batch-query-1">
   <script defer src="./config.js"></script>
-  <script defer src="./admin.js?v=avatar-save-2"></script>
+  <script defer src="./admin.js?v=batch-query-1"></script>
 </head>
 <body>
   <header class="mast">
@@ -42,6 +42,7 @@
     <section id="workspace" hidden>
       <div class="tabs" role="group" aria-label="管理功能">
         <button type="button" aria-controls="entry" aria-pressed="true">新增訂單</button>
+        <button type="button" aria-controls="reports" aria-pressed="false">訂單查詢</button>
         <button type="button" aria-controls="settings" aria-pressed="false">帳號設定</button>
       </div>
       <section class="panel" id="entry">
@@ -56,7 +57,10 @@
                 placeholder="輸入多位買家社團 ID，可用換行或逗號（, / ，）分隔"></textarea>
               <ul class="tags" id="buyer-tags" aria-label="買家清單"></ul>
             </div>
-            <label>開團月份<input name="month" type="month" required pattern="[0-9]{4}-(0[1-9]|1[0-2])" placeholder="YYYY-MM"></label>
+            <div class="batch-fields">
+              <label>開團月份<input name="month" type="month" required pattern="[0-9]{4}-(0[1-9]|1[0-2])" placeholder="YYYY-MM"></label>
+              <label>開團名稱／批次（選填）<input name="batchName" placeholder="例如 12/18 吉伊卡哇"></label>
+            </div>
           </div>
           <div class="products">
             <h2>商品清單</h2>
@@ -87,6 +91,27 @@
           <dl id="summary"></dl>
           <button class="primary" id="next" type="button">繼續新增下一筆</button>
         </div>
+      </section>
+      <section id="reports" aria-label="訂單查詢" hidden>
+        <div class="panel">
+          <div class="report-modes" role="group" aria-label="查詢方式">
+            <button type="button" data-mode="buyer" aria-pressed="true">依買家查詢</button>
+            <button type="button" data-mode="batch" aria-pressed="false">依開團批次查詢</button>
+          </div>
+          <form id="query-orders" method="post" autocomplete="off">
+            <div class="query-fields">
+              <label id="buyer-filter">買家社團 ID<input name="buyerId" required autocapitalize="none" spellcheck="false" placeholder="輸入完整 ID，不分英文大小寫"></label>
+              <div id="batch-filter" hidden>
+                <label>開團月份<input type="month" name="month" placeholder="YYYY-MM" pattern="[0-9]{4}-(0[1-9]|1[0-2])"></label>
+                <label>開團名稱／批次<input name="batchName" placeholder="輸入批次關鍵字"></label>
+              </div>
+              <button class="primary" type="submit">查詢訂單</button>
+            </div>
+            <p class="filter-note" hidden>月份和批次可擇一填寫。兩者都填時，只統計同時符合的訂單。</p>
+            <p class="notice" role="status"></p>
+          </form>
+        </div>
+        <div id="report-result"></div>
       </section>
       <section id="settings" aria-label="帳號設定" hidden>
         <section class="panel">

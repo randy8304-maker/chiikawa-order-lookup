@@ -13,7 +13,7 @@ test("首次管理請求建立兩組帳號，大小寫不影響登入，密碼�
   const { post, sheets, lock } = fixture();
   assert.equal(post({ buyerId: "小兔兔" }).ok, true);
   assert.equal(sheets.admins, undefined);
-  assert.deepEqual(post(login), { ok: true, status: "success", username: "kiki", role: "admin", avatar: "" });
+  assert.deepEqual(post(login), { ok: true, status: "success", username: "kiki", role: "admin", avatar: "", supportsBatchName: true });
   assert.equal(post({ ...login, username: "hARRISON" }).username, "Harrison");
   const [header, first, second] = sheets.admins.rows;
   assert.deepEqual(header, ["username", "password_hash", "salt", "role", "created_at", "updated_at", "avatar"]);
@@ -24,9 +24,9 @@ test("首次管理請求建立兩組帳號，大小寫不影響登入，密碼�
   assert.equal(lock.held, false);
 });
 
-test("五種操作均拒絕密碼錯誤，管理員與訂單資料完整", () => {
+test("六種操作均拒絕密碼錯誤，管理員與訂單資料完整", () => {
   const { post, sheets } = fixture();
-  for (const action of ["admin_login", "create_order", "change_password", "add_admin", "save_avatar"]) {
+  for (const action of ["admin_login", "create_order", "query_orders", "change_password", "add_admin", "save_avatar"]) {
     const result = post({ ...order, action, password: "wrong", oldPassword: "wrong", newPassword: "new", newUsername: "New" });
     assert.equal(result.error, "invalid_credentials");
   }
@@ -160,7 +160,8 @@ test("3 位買家 × 2 樣商品只寫入一次 6 列，月份整批設為文字
   assert.deepEqual(result.summary.buyerIds, ["Alice", "小白", "007"]);
   assert.equal(result.summary.items[0].balance, 300.2);
   assert.deepEqual(post(batch), result);
-  assert.deepEqual(sheets.orders.writes, [[2, 1, 6, 11]]);
+  assert.deepEqual(sheets.orders.writes, [[1, 12, 1, 1], [2, 1, 6, 11]]);
+  assert.equal(sheets.orders.rows[0][11], "batchName");
   assert.deepEqual(sheets.orders.formatCalls.filter(call => call[1] === 3), [[2, 3, 6, 1, "@"]]);
   assert.deepEqual(sheets.orders.rows.slice(1), ["Alice", "小白", "007"].flatMap(id => [
     [id, "", batch.month, "open", "吊飾", 2, 320.3, 20.1, 300.2, 0, ""],
@@ -177,4 +178,76 @@ test("批次格式或任一商品錯誤時不寫入任何一列", () => {
     assert.equal(post({ ...batch, ...invalid }).error, "invalid_order");
   }
   assert.deepEqual(sheets.orders.writes, []);
+});
+
+const query = { ...login, action: "query_orders", mode: "batch" };
+
+test("未授權或空白查詢不回傳任何訂單，買家查詢不外洩驗證碼、備註與物流", () => {
+  const { post, sheets } = fixture();
+  sheets.orders.rows.push(["KiKi", "private-code", "2026-11", "closed", "吊飾", 2, 100, 40, 60, 3, "private-tracking", "private-note"]);
+  sheets.orders.rows.push([" kiki ", "", "2026-12", "open", "玩偶", 1, 220.3, 20.1, 200.2]);
+  sheets.orders.rows.push(["Kiki2", "", "2026-12", "open", "不相關商品", 2, 300, 100, 200]);
+  for (const filters of [{}, { mode: "buyer", buyerId: " " }, { mode: "all" }, { month: "2026-99" }]) {
+    assert.equal(post({ ...query, ...filters }).error, "invalid_filter");
+  }
+  const params = { ...query, mode: "buyer", buyerId: " KIKI " };
+  assert.deepEqual(post({ ...params, password: "" }).orders, []);
+  const report = post(params);
+  assert.equal(report.buyerId, "KiKi");
+  assert.deepEqual(report.summary, { count: 2, amount: 320.3, deposit: 60.1, balance: 260.2, outstanding: 200.2, incomplete: false });
+  assert.deepEqual(report.orders.map(o => o.status), ["open", "closed"]);
+  assert.doesNotMatch(JSON.stringify(report), /private-|不相關商品|password_hash|verify_code|tracking/);
+  assert.equal(post({ ...params, buyerId: "無人" }).summary.count, 0);
+});
+
+test("傳統 11 欄舊訂單可用月份查詢，日期序號與文字同月，查詢不改表頭", () => {
+  const { post, sheets } = fixture();
+  const serial = (Date.UTC(2026, 11, 1) - Date.UTC(1899, 11, 30)) / 86400000;
+  sheets.orders.rows.push(["A", "", serial, "open", "吊飾", 1, 10, 0, 10, 0, ""]);
+  sheets.orders.rows.push(["B", "", "2026-12", "open", "吊飾", 2, 30, 10, 20, 0, ""]);
+  assert.equal(post({ ...query, month: "2026-12" }).summary.quantity, 3);
+  assert.equal(post({ ...query, batchName: "舊團" }).summary.count, 0);
+  assert.equal(sheets.orders.rows[0].length, 11);
+  assert.deepEqual(sheets.orders.writes, []);
+});
+
+test("保留其他欄位，跨買家同品項加總，批次和月份可交集篩選，買家忽略大小寫去重", () => {
+  const { post, sheets } = fixture();
+  const sheet = sheets.orders;
+  sheet.rows[0].push("原備註");
+  sheet.rows.push(["B", "", "2026-12", "open", "其他", 1, 20, 10, 10, 0, "", "原始內容"]);
+  const named = { ...batch, batchName: " 12/18 吉伊卡哇 " };
+  const result = post(named);
+  assert.equal(result.summary.batchName, "12/18 吉伊卡哇");
+  assert.deepEqual(post(named), result);
+  assert.equal(sheet.rows[1][11], "原始內容");
+  assert.deepEqual(sheet.rows[0].slice(11), ["原備註", "batchName"]);
+  assert.deepEqual(sheet.writes, [[1, 13, 1, 1], [3, 1, 6, 13]]);
+  assert.equal(sheet.formats.get("8,13"), "@");
+  assert.equal(post({ ...order, buyerId: "alice", month: "2026-12", name: "吊飾", batchName: named.batchName }).ok, true);
+  assert.equal(post({ ...order, month: "2025-12", batchName: named.batchName }).ok, true);
+  const report = post({ ...query, batchName: "吉伊", month: "2026-12" });
+  assert.deepEqual(report.products, [{ name: "吊飾", quantity: 8, amount: 1521.2 }, { name: "玩偶", quantity: 3, amount: 600 }]);
+  assert.deepEqual(report.summary, { count: 7, amount: 2121.2, deposit: 220.4, balance: 1900.8, buyerCount: 3, quantity: 11, incomplete: false });
+  const alice = report.buyers[0];
+  assert.equal(alice.buyerId, "Alice");
+  assert.equal(alice.items.length, 3);
+  assert.deepEqual([alice.amount, alice.deposit, alice.balance], [1080.6, 180.2, 900.4]);
+  assert.equal(post({ ...query, batchName: "吉伊" }).summary.count, 8);
+  assert.equal(post({ ...query, month: "2026-12" }).summary.count, 8);
+  assert.doesNotMatch(JSON.stringify(report), /原始內容|其他|verify_code|tracking/);
+  assert.equal(post({ buyerId: "alice" }).orders[0].batchName, undefined);
+});
+
+test("批次名稱不得寫入公式，辨識既有中文欄名，重複表頭時拒絕寫入", () => {
+  const { post, sheets } = fixture();
+  assert.equal(post({ ...order, batchName: " =1+1" }).error, "invalid_batch");
+  sheets.orders.rows[0].push("開團名稱／批次");
+  assert.equal(post({ ...order, batchName: "A" }).ok, true);
+  assert.equal(post({ ...order, batchName: "B" }).ok, true);
+  assert.equal(sheets.orders.rows[2][11], "B");
+  assert.equal(post({ ...query, batchName: "a" }).summary.count, 1);
+  sheets.orders.rows[0].push("batchName");
+  assert.equal(post({ ...order, batchName: "C" }).error, "order_schema");
+  assert.equal(sheets.orders.rows.length, 3);
 });

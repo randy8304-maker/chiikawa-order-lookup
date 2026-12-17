@@ -81,7 +81,7 @@ label input { display: block; margin-top: 6px; font-size: 1rem; font-weight: 400
 #password-note { margin-left: 26px; font-size: .82rem; color: var(--muted); }
 .check { display: flex; align-items: center; gap: 9px; font-weight: 400; color: var(--muted); }
 .check input { width: 17px; height: 17px; margin: 0; accent-color: var(--rose); }
-.tabs { display: flex; margin-bottom: 16px; gap: 6px; }
+.tabs { display: flex; flex-wrap: wrap; margin-bottom: 16px; gap: 6px; }
 .tabs button {
   padding: 10px 18px;
   border-radius: 12px;
@@ -92,6 +92,21 @@ label input { display: block; margin-top: 6px; font-size: 1rem; font-weight: 400
 }
 .tabs button[aria-pressed="true"] { color: #79314e; background: #f5dce6; border-color: #d4a2b6; }
 .tabs button:hover { color: var(--rose); }
+.customer-link {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  padding: 8px 15px;
+  border: 1px solid #e1baca;
+  border-radius: 12px;
+  background: #fff3f7;
+  color: var(--rose);
+  font-size: .92rem;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.customer-link:hover { background: #fbe4ed; border-color: #ce94ae; }
 .batch { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 34%); gap: 20px; }
 .batch-fields { display: grid; gap: 12px; align-content: start; min-width: 0; }
 #buyer-ids { min-height: 136px; }
@@ -245,6 +260,11 @@ button:disabled { opacity: .65; cursor: wait; }
   #add-item { width: 100%; }
   .tabs { justify-content: space-between; gap: 2px; }
   .tabs button { padding-inline: 5px; flex: auto; font-size: .9rem; }
+  .customer-link { padding-inline: 8px; font-size: .86rem; }
   form, #avatar-form { gap: 15px; }
   #next { width: 100%; }
+}
+@media (max-width: 374px) {
+  .tabs button, .customer-link { font-size: .81rem; padding-inline: 2px; min-height: 44px; }
+  .customer-link { padding-inline: 5px; }
 }

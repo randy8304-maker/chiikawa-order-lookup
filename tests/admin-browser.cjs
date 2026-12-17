@@ -3,11 +3,12 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { chromium } = require("playwright-core");
 const fixture = require("./admin-fixture.cjs");
+const customerUrl = "https://randy8304-maker.github.io/chiikawa-order-lookup/";
 
 async function checkNavigation(page) {
   const tab = id => page.click('[aria-controls="' + id + '"]');
   const coordinates = () => page.evaluate(() => {
-    const nodes = document.querySelectorAll(".brand, .brand-avatar, #operator-avatar, #operator, #logout, .tabs button");
+    const nodes = document.querySelectorAll(".mast, .brand, .brand-avatar, #operator-avatar, #operator, #logout, .tabs, .tabs button, .customer-link");
     return Array.from(nodes, node => {
       const { x, y, width, height } = node.getBoundingClientRect();
       return [x, y, width, height];
@@ -17,17 +18,38 @@ async function checkNavigation(page) {
   await page.waitForSelector("#workspace");
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter), "stable");
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY), "scroll");
-  for (const width of [320, 390, 560, 761, 1280]) {
+  for (const width of [320, 375, 390, 560, 561, 761, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate(() => window.scrollTo(0, 0));
     const start = await coordinates();
-    assert.equal(start.length, 8);
+    assert.equal(start.length, 11);
+    const link = await page.locator(".customer-link").boundingBox();
+    const card = await page.locator("#entry").boundingBox();
+    assert.equal(link.x + link.width, card.x + card.width);
+    assert.equal(link.y, (await page.locator(".tabs button").first().boundingBox()).y);
     for (const id of ["reports", "settings", "entry"]) {
       await tab(id);
       assert.deepEqual(await coordinates(), start, width + "px " + id);
       assert.ok(await noOverflow(), width + "px overflow on " + id);
     }
   }
+}
+
+async function checkCustomerLink(page) {
+  const link = page.locator(".customer-link");
+  assert.equal(await link.getAttribute("href"), customerUrl);
+  assert.equal(await link.getAttribute("target"), "_blank");
+  assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+  const original = page.url();
+  const [customer] = await Promise.all([page.waitForEvent("popup"), link.click()]);
+  await customer.waitForLoadState();
+  assert.equal(customer.url(), customerUrl);
+  assert.ok(await customer.evaluate(() => window.opener === null && document.referrer === ""));
+  await customer.close();
+  assert.equal(page.url(), original);
+  assert.equal(await page.inputValue("#buyer-ids"), "Alice,小白");
+  assert.equal(await page.inputValue("#items [name=name]"), "兔兔吊飾");
+  assert.equal(await page.inputValue("#items [name=amount]"), "550");
 }
 
 async function checkSuggestions(page) {
@@ -153,6 +175,7 @@ async function checkOrderReports(page, requests) {
   await page.fill("#items [name=quantity]", "3");
   await page.fill("#items [name=amount]", "550");
   await page.fill("#items [name=deposit]", "150");
+  await checkCustomerLink(page);
   await page.click("#add-item");
   await page.locator("#items [name=name]").last().fill("小八貓玩偶");
   await page.locator("#items [name=amount]").last().fill("400");
@@ -218,6 +241,7 @@ async function check(browser) {
   await context.route("**/*", route => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.href === customerUrl) return route.fulfill({ contentType: "text/html", body: "<title>客人查詢頁</title>" });
     if (url.origin !== origin) return route.abort();
     if (url.pathname === "/api") {
       assert.equal(request.method(), "POST");

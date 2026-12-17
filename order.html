@@ -9,10 +9,10 @@
   <title>Genki 登單系統</title>
   <link rel="icon" type="image/jpeg" href="./genki-logo.jpg">
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./admin.css?v=brand-home-1">
+  <link rel="stylesheet" href="./admin.css?v=account-shortcut-1">
   <script defer src="./config.js"></script>
   <script defer src="./buyer-suggestions.js?v=buyer-suggestions-2"></script>
-  <script defer src="./admin.js?v=brand-home-1"></script>
+  <script defer src="./admin.js?v=account-shortcut-1"></script>
 </head>
 <body>
   <header class="mast">
@@ -24,8 +24,10 @@
         </button>
       </h1>
       <div id="session" hidden>
-        <img id="operator-avatar" class="avatar" src="./assets/avatars/chiikawa.svg" alt="" width="32" height="32">
-        <span>目前登入：<strong id="operator"></strong></span>
+        <button id="account-settings" type="button" title="前往帳號設定">
+          <img id="operator-avatar" class="avatar" src="./assets/avatars/chiikawa.svg" alt="" width="32" height="32">
+          <span>目前登入：<strong id="operator"></strong></span>
+        </button>
         <button type="button" id="logout" class="copy">登出</button>
       </div>
     </div>

@@ -7,9 +7,10 @@ const customerUrl = "https://randy8304-maker.github.io/chiikawa-order-lookup/";
 
 async function checkNavigation(page) {
   const home = page.getByRole("button", { name: "Genki 登單系統" });
+  const account = page.getByRole("button", { name: /目前登入/ });
   const tab = id => page.click('[aria-controls="' + id + '"]');
   const coordinates = () => page.evaluate(() => {
-    const nodes = document.querySelectorAll(".mast, .brand, #brand-home, .brand-avatar, #operator-avatar, #operator, #logout, .tabs, .tabs button, .customer-link");
+    const nodes = document.querySelectorAll(".mast, .brand, #brand-home, .brand-avatar, #account-settings, #operator-avatar, #operator, #logout, .tabs, .tabs button, .customer-link");
     return Array.from(nodes, node => {
       const { x, y, width, height } = node.getBoundingClientRect();
       return [x, y, width, height];
@@ -19,6 +20,9 @@ async function checkNavigation(page) {
   await page.waitForSelector("#workspace");
   assert.equal(await home.getAttribute("type"), "button");
   assert.equal(await home.getAttribute("title"), "回到新增訂單");
+  assert.equal(await account.getAttribute("type"), "button");
+  assert.equal(await account.getAttribute("title"), "前往帳號設定");
+  assert.equal(await account.locator("#logout").count(), 0);
   const operator = await page.textContent("#operator");
   const documentStart = await page.evaluate(() => performance.timeOrigin);
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter), "stable");
@@ -27,7 +31,7 @@ async function checkNavigation(page) {
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate(() => window.scrollTo(0, 0));
     const start = await coordinates();
-    assert.equal(start.length, 12);
+    assert.equal(start.length, 13);
     const link = await page.locator(".customer-link").boundingBox();
     const card = await page.locator("#entry").boundingBox();
     assert.equal(link.x + link.width, card.x + card.width);
@@ -40,7 +44,23 @@ async function checkNavigation(page) {
     if (width !== 390 && width !== 1280) continue;
     await page.fill("#items [name=name]", "尚未送出的吊飾");
     for (const action of ["avatar", "title", "Enter", "Space"]) {
-      await tab(action === "title" ? "reports" : "settings");
+      if (action === "title") await tab("reports");
+      if (action === "Space") {
+        await tab("settings");
+        await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+        assert.ok(await page.evaluate(() => window.scrollY > 0));
+      }
+      const accountBefore = await account.boundingBox();
+      if (action === "avatar") await account.locator("img").click();
+      else if (action === "title") await account.locator("#operator").click();
+      else await account.press(action);
+      assert.equal(await page.evaluate(() => window.scrollY), 0);
+      assert.deepEqual(await account.boundingBox(), accountBefore);
+      assert.deepEqual(await coordinates(), start, width + "px account " + action);
+      assert.deepEqual(await page.locator('.tabs [aria-pressed="true"]').allTextContents(), ["帳號設定"]);
+      assert.ok(await page.isVisible("#settings") && await page.isHidden("#entry") && await page.isHidden("#reports"));
+      assert.equal(await page.textContent("#account-name"), operator);
+      if (action === "title") await tab("reports");
       if (action !== "title") {
         await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
         assert.ok(await page.evaluate(() => window.scrollY > 0));
@@ -112,7 +132,7 @@ async function checkSuggestions(page) {
   assert.ok(await menu.isHidden());
   await input.click();
   await menu.waitFor();
-  await page.click("#operator");
+  await page.click("#buyer-count");
   assert.ok(await menu.isHidden());
 
   const prefix = "小白\nKUMA,甲，乙/丙、";

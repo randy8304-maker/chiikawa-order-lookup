@@ -205,6 +205,11 @@ document.querySelector("#brand-home").addEventListener("click", () => {
   window.scrollTo(0, 0);
 });
 
+document.querySelector("#account-settings").addEventListener("click", () => {
+  selectTab(document.querySelector('.tabs [aria-controls="settings"]'));
+  window.scrollTo(0, 0);
+});
+
 function displaySession() {
   document.querySelector("#login-panel").hidden = Boolean(session);
   document.querySelector("#session").hidden = !session;

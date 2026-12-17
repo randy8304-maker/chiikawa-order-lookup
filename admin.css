@@ -11,10 +11,12 @@ body {
 .bar.wrap { flex-wrap: wrap; padding-block: 12px; max-width: 1080px; margin-inline: auto; }
 .brand, #session { flex-shrink: 0; white-space: nowrap; max-width: 100%; }
 .brand { line-height: 1.4; }
-#brand-home {
+#brand-home, #account-settings {
   display: flex;
   align-items: center;
   gap: inherit;
+  min-width: 0;
+  white-space: nowrap;
   padding: 0;
   border: 0;
   border-radius: 24px;
@@ -23,7 +25,7 @@ body {
   letter-spacing: inherit;
   cursor: pointer;
 }
-#brand-home:enabled:is(:hover, :focus-visible) {
+:is(#brand-home, #account-settings):enabled:is(:hover, :focus-visible) {
   color: var(--rose);
   background: #fff3f7;
   box-shadow: 0 0 0 5px #fff3f7;

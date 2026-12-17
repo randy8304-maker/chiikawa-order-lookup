@@ -90,7 +90,60 @@ async function checkSuggestions(page) {
   await input.press("Escape");
 }
 
-async function checkOrderReports(page) {
+async function checkQuerySuggestions(page, requests, recent) {
+  const input = page.locator("#buyer-filter input");
+  const menu = page.locator("#query-buyer-suggestions");
+  const names = () => menu.locator('[role="option"] span').allTextContents();
+  const header = await page.locator(".bar").boundingBox();
+  const search = await page.locator("#query-orders [type=submit]").boundingBox();
+  await input.click();
+  await menu.waitFor();
+  assert.equal(recent.length, 10);
+  assert.deepEqual(await names(), recent);
+  assert.deepEqual(await page.locator(".bar").boundingBox(), header);
+  assert.deepEqual(await page.locator("#query-orders [type=submit]").boundingBox(), search);
+  await input.press("Escape");
+  assert.ok(await menu.isHidden());
+  assert.deepEqual(requests, []);
+
+  for (const term of ["k", "K"]) {
+    await input.fill(term);
+    assert.deepEqual(await names(), ["Kiki", "Kuma", "Mika"]);
+  }
+  await menu.getByText("Mika", { exact: true }).click();
+  await page.waitForSelector('.report-summary h2:text("Mika")');
+  assert.equal(await input.inputValue(), "Mika");
+  assert.ok(await menu.isHidden());
+  assert.deepEqual(requests, ["Mika"]);
+
+  await input.fill("k");
+  await input.press("ArrowDown");
+  await input.press("ArrowDown");
+  await input.press("ArrowDown");
+  await input.press("ArrowUp");
+  assert.equal(await menu.locator('[aria-selected="true"] span').textContent(), "Kuma");
+  await input.press("Enter");
+  await page.waitForSelector('.report-summary h2:text("Kuma")');
+  assert.equal(await input.inputValue(), "Kuma");
+  assert.equal(await input.getAttribute("aria-expanded"), "false");
+  assert.ok(await menu.isHidden());
+  assert.deepEqual(requests, ["Mika", "Kuma"]);
+
+  await page.setViewportSize({ width: 320, height: 800 });
+  await input.fill("ali");
+  assert.equal((await names())[0], "Alice");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+  const button = await page.locator("#query-orders [type=submit]").boundingBox();
+  assert.ok((await menu.boundingBox()).y >= button.y + button.height);
+  await input.press("Enter");
+  await page.waitForSelector('.report-summary h2:text("Alice")');
+  assert.equal(await input.inputValue(), "Alice");
+  assert.ok(await menu.isHidden());
+  assert.deepEqual(requests, ["Mika", "Kuma", "Alice"]);
+  await page.setViewportSize({ width: 1280, height: 900 });
+}
+
+async function checkOrderReports(page, requests) {
   const tab = id => page.click('[aria-controls="' + id + '"]');
   const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
   await page.fill("#buyer-ids", "Alice,小白");
@@ -110,7 +163,9 @@ async function checkOrderReports(page) {
   await page.waitForSelector("#buyer-suggestions");
   assert.ok(await page.locator("#buyer-suggestions").getByText("Alice", { exact: true }).isVisible());
   assert.ok(await page.locator("#buyer-suggestions").getByText("小白", { exact: true }).isVisible());
+  const recent = await page.locator("#buyer-suggestions li span").allTextContents();
   await tab("reports");
+  await checkQuerySuggestions(page, requests, recent);
   await page.fill("#buyer-filter input", "ALICE");
   const search = () => page.click("#query-orders [type=submit]");
   await search();
@@ -151,6 +206,7 @@ async function check(browser) {
     sheets.orders.rows.push([id, "", "2025-04"]);
   }
   let suggestionRequests = 0;
+  const buyerQueries = [];
   const context = await browser.newContext({ offline: true, serviceWorkers: "block" });
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
@@ -169,6 +225,7 @@ async function check(browser) {
       assert.match(request.headers()["content-type"], /^application\/x-www-form-urlencoded/);
       const params = Object.fromEntries(new URLSearchParams(request.postData()));
       if (params.action === "get_buyer_suggestions") suggestionRequests++;
+      if (params.action === "query_orders" && params.mode === "buyer") buyerQueries.push(params.buyerId);
       if (params.action === "save_avatar") {
         saves++;
         if (failSave) return route.fulfill({ status: 405, body: "Not Allowed" });
@@ -206,7 +263,8 @@ async function check(browser) {
   await page.click("#login button");
   await checkNavigation(page);
   await checkSuggestions(page);
-  await checkOrderReports(page);
+  await checkOrderReports(page, buyerQueries);
+  assert.deepEqual(buyerQueries, ["Mika", "Kuma", "Alice", "ALICE"]);
   assert.equal(suggestionRequests, 1);
   assert.equal(await saved(), "0000");
   assert.equal(await page.locator("#save-avatar").evaluate(b => b.type === "button" && !b.form), true);
@@ -270,6 +328,7 @@ async function check(browser) {
   await page.waitForSelector("#buyer-suggestions");
   await page.click("#logout");
   assert.equal(await page.locator("#buyer-suggestions li").count(), 0);
+  assert.equal(await page.locator("#query-buyer-suggestions li").count(), 0);
   assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes("Member01")), false);
   assert.deepEqual(errors, []);
   console.log("PASS autocomplete, local cache, fixed header coordinates, reports, avatars, HTTP 405, credentials and responsive layout");

@@ -9,10 +9,10 @@
   <title>Genki 登單系統</title>
   <link rel="icon" type="image/jpeg" href="./genki-logo.jpg">
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./admin.css?v=buyer-suggestions-1">
+  <link rel="stylesheet" href="./admin.css?v=buyer-suggestions-2">
   <script defer src="./config.js"></script>
-  <script defer src="./buyer-suggestions.js?v=buyer-suggestions-1"></script>
-  <script defer src="./admin.js?v=buyer-suggestions-1"></script>
+  <script defer src="./buyer-suggestions.js?v=buyer-suggestions-2"></script>
+  <script defer src="./admin.js?v=buyer-suggestions-2"></script>
 </head>
 <body>
   <header class="mast">
@@ -58,7 +58,7 @@
                 <textarea id="buyer-ids" name="buyerIds" required rows="2" autocapitalize="none" spellcheck="false"
                   autocomplete="off" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="buyer-suggestions"
                   placeholder="輸入或選擇社團 ID，可用換行、逗號、斜線或頓號分隔"></textarea>
-                <ul id="buyer-suggestions" role="listbox" aria-label="買家社團 ID 建議" hidden></ul>
+                <ul id="buyer-suggestions" class="buyer-suggestions" role="listbox" aria-label="買家社團 ID 建議" hidden></ul>
               </div>
               <ul class="tags" id="buyer-tags" aria-label="買家清單"></ul>
             </div>
@@ -105,7 +105,14 @@
           </div>
           <form id="query-orders" method="post" autocomplete="off">
             <div class="query-fields">
-              <label id="buyer-filter">買家社團 ID<input name="buyerId" required autocapitalize="none" spellcheck="false" placeholder="輸入完整 ID，不分英文大小寫"></label>
+              <div id="buyer-filter" class="buyer-picker">
+                <label>買家社團 ID
+                  <input name="buyerId" required autocapitalize="none" spellcheck="false" autocomplete="off"
+                    role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="query-buyer-suggestions"
+                    placeholder="輸入或選擇 ID" title="買家社團 ID 不分英文大小寫">
+                </label>
+                <ul id="query-buyer-suggestions" class="buyer-suggestions" role="listbox" aria-label="查詢買家建議" hidden></ul>
+              </div>
               <div id="batch-filter" hidden>
                 <label>開團月份<input type="month" name="month" placeholder="YYYY-MM" pattern="[0-9]{4}-(0[1-9]|1[0-2])"></label>
                 <label>開團名稱／批次<input name="batchName" placeholder="輸入批次關鍵字"></label>

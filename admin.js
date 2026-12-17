@@ -205,9 +205,16 @@ function displaySession() {
 }
 
 const buyerInput = entry.elements.buyerIds;
-const buyerSuggestions = setupBuyerSuggestions(buyerInput, document.querySelector("#buyer-suggestions"));
 const itemList = document.querySelector("#items");
 const query = document.querySelector("#query-orders");
+const buyerSuggestions = setupBuyerSuggestions(
+  { input: buyerInput, menu: document.querySelector("#buyer-suggestions") },
+  {
+    input: query.elements.buyerId,
+    menu: document.querySelector("#query-buyer-suggestions"),
+    onSelect: () => query.requestSubmit(),
+  },
+);
 const resultArea = document.querySelector("#report-result");
 const modeButtons = document.querySelectorAll(".report-modes button");
 let queryMode = "buyer";
@@ -218,6 +225,7 @@ function clearReport() {
 }
 
 function selectMode(mode) {
+  buyerSuggestions.close();
   queryMode = mode;
   const buyer = mode === "buyer";
   for (const button of modeButtons) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
@@ -532,6 +540,7 @@ onSubmit(avatarForm, async () => {
 }, saveAvatar);
 
 onSubmit(query, async fields => {
+  buyerSuggestions.close();
   resultArea.replaceChildren();
   if (!supportsBatchName) throw new Error("請先將 Apps Script 的現有部署更新至支援訂單查詢的新版本，再重新登入。");
   const filters = queryMode === "buyer" ? { buyerId: fields.buyerId.trim() } :

@@ -12,21 +12,18 @@ function buyerIdsFrom(text) {
   return unique;
 }
 
-function setupBuyerSuggestions(input, menu) {
+// 一次登入只載入一份名單。各欄位獨立維護游標、選項和鍵盤焦點。
+function setupBuyerSuggestions(...fields) {
   const cache = new Map();
   let ranked = [];
-  let matches = [];
-  let active = -1;
-  let caret = -1;
-  let listening = false;
-  let composing = false;
   let generation = 0;
+  const pickers = fields.map(field => bindBuyerSuggestions(field, () => ranked));
 
   function rank() {
     // 前五個位置優先顯示近期買家，其他位置依出現次數排序，同次數以近期優先。
     const recent = Array.from(cache.values()).reverse();
     ranked = recent.slice(0, 5).concat(recent.slice(5).sort((a, b) => b.count - a.count));
-    if (listening) refresh();
+    for (const picker of pickers) picker.refreshIfOpen();
   }
 
   async function load(request) {
@@ -64,6 +61,28 @@ function setupBuyerSuggestions(input, menu) {
   }
 
   function close() {
+    for (const picker of pickers) picker.close();
+  }
+
+  function reset() {
+    generation++;
+    close();
+    cache.clear();
+    ranked = [];
+  }
+
+  return { load, record, close, reset };
+}
+
+function bindBuyerSuggestions({ input, menu, onSelect }, getRanked) {
+  const single = input.tagName === "INPUT";
+  let matches = [];
+  let active = -1;
+  let caret = -1;
+  let listening = false;
+  let composing = false;
+
+  function close() {
     listening = false;
     menu.hidden = true;
     menu.replaceChildren();
@@ -71,6 +90,7 @@ function setupBuyerSuggestions(input, menu) {
     active = -1;
     caret = -1;
     input.removeAttribute("aria-activedescendant");
+    if (single) input.setAttribute("aria-expanded", "false");
   }
 
   function segment() {
@@ -88,7 +108,7 @@ function setupBuyerSuggestions(input, menu) {
     for (let i = first; i < Math.min(matches.length, first + 40); i++) {
       const buyer = matches[i];
       const option = document.createElement("li");
-      option.id = "buyer-option-" + i;
+      option.id = menu.id + "-option-" + i;
       option.dataset.index = i;
       option.setAttribute("role", "option");
       option.setAttribute("aria-selected", "false");
@@ -109,12 +129,13 @@ function setupBuyerSuggestions(input, menu) {
     if (composing || document.activeElement !== input || input.selectionStart !== input.selectionEnd) return;
     listening = true;
     caret = input.selectionStart;
-    const { key } = segment();
-    const selected = buyerIdsFrom(input.value);
+    const key = single ? input.value.trim().toLowerCase() : segment().key;
+    const selected = single ? null : buyerIdsFrom(input.value);
     const contains = [];
-    for (const buyer of ranked) {
-      if (selected.has(buyer.key)) continue;
-      if (buyer.key.startsWith(key)) matches.push(buyer);
+    for (const buyer of getRanked()) {
+      if (selected?.has(buyer.key)) continue;
+      if (single && buyer.key === key) matches.unshift(buyer);
+      else if (buyer.key.startsWith(key)) matches.push(buyer);
       else if (buyer.key.includes(key)) contains.push(buyer);
       if (!key && matches.length === 10) break;
     }
@@ -122,12 +143,19 @@ function setupBuyerSuggestions(input, menu) {
     if (!matches.length) return;
     appendOptions();
     menu.hidden = false;
+    if (single) input.setAttribute("aria-expanded", "true");
     menu.scrollTop = 0;
   }
 
   function choose(index) {
     const buyer = matches[index];
     if (!buyer) return;
+    if (single) {
+      input.value = buyer.buyerId;
+      close();
+      onSelect();
+      return;
+    }
     const { start, end } = segment();
     input.setRangeText(buyer.buyerId + "\n", start, end, "end");
     input.focus({ preventScroll: true });
@@ -162,7 +190,7 @@ function setupBuyerSuggestions(input, menu) {
   });
   for (const type of ["focus", "click", "input", "compositionend"]) {
     input.addEventListener(type, () => {
-      if (type === "compositionend") composing = false;
+      if (type === "focus" || type === "compositionend") composing = false;
       refresh();
     });
   }
@@ -180,9 +208,9 @@ function setupBuyerSuggestions(input, menu) {
       return;
     }
     if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
-    if (event.key === "Enter" && active >= 0) {
+    if (event.key === "Enter" && matches.length && (single || active >= 0)) {
       event.preventDefault();
-      choose(active);
+      choose(active < 0 ? 0 : active);
     } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && matches.length) {
       event.preventDefault();
       const down = event.key === "ArrowDown";
@@ -196,13 +224,5 @@ function setupBuyerSuggestions(input, menu) {
     });
   }
 
-  function reset() {
-    generation++;
-    composing = false;
-    close();
-    cache.clear();
-    ranked = [];
-  }
-
-  return { load, record, close, reset };
+  return { close, refreshIfOpen() { if (listening) refresh(); } };
 }

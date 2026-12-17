@@ -302,6 +302,50 @@ async function checkOrderReports(page, requests) {
   await tab("settings");
 }
 
+async function checkPasswordToggles(page, ids) {
+  const submitCount = () => page.evaluate(() => window.eyeTestSubmits);
+  await page.evaluate(() => {
+    window.eyeTestSubmits = 0;
+    document.addEventListener("submit", () => window.eyeTestSubmits++, true);
+  });
+  assert.equal(await page.locator(".password-toggle:visible").count(), ids.length);
+  const stored = await remembered(page);
+  for (const width of [320, 390, 761, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const id of ids) {
+      const input = page.locator("#" + id);
+      const button = page.locator('.password-toggle[aria-controls="' + id + '"]');
+      await input.scrollIntoViewIfNeeded();
+      assert.equal(await button.getAttribute("type"), "button");
+      assert.equal(await button.getAttribute("aria-pressed"), "false");
+      assert.equal(await input.getAttribute("type"), "password");
+      const value = await input.inputValue();
+      const box = await input.boundingBox();
+      const eye = await button.boundingBox();
+      assert.ok(eye.width >= 44 && eye.height >= 44);
+      assert.ok(eye.x + eye.width <= box.x + box.width && eye.x >= box.x + box.width - 48);
+      assert.ok(eye.y >= box.y && eye.y + eye.height <= box.y + box.height);
+      assert.ok(await button.locator("svg").isVisible());
+      assert.ok(await button.locator(".eye-slash").isHidden());
+      if (width === 761) await button.press("Enter");
+      else await button.click();
+      assert.equal(await input.getAttribute("type"), "text");
+      assert.equal(await button.getAttribute("aria-pressed"), "true");
+      assert.ok(await button.locator(".eye-slash").isVisible());
+      assert.equal(await page.locator('.password-field input[type="text"]').count(), 1);
+      assert.equal(await input.inputValue(), value);
+      assert.deepEqual(await input.boundingBox(), box);
+      if (width === 761) await button.press("Space");
+      else await button.click();
+      assert.equal(await input.getAttribute("type"), "password");
+      assert.equal(await input.inputValue(), value);
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+  }
+  assert.equal(await submitCount(), 0);
+  assert.deepEqual(await remembered(page), stored);
+}
+
 const remembered = page => page.evaluate(() => JSON.parse(localStorage.getItem("genki.admin.rememberedPassword")));
 
 async function checkEncryption(page, username, password) {
@@ -513,10 +557,12 @@ async function check(browser) {
   assert.equal(await remember.isChecked(), false);
   await username.fill("KIKI");
   await password.fill("wrong");
+  await page.click("#login .password-toggle");
   await remember.check();
   assert.equal(await page.isChecked("#remember"), true);
   await password.press("Enter");
   await page.waitForSelector("#feedback.error");
+  assert.equal(await password.getAttribute("type"), "password");
   assert.equal(loginRequests, 1);
   assert.equal(await page.evaluate(() => localStorage.getItem("genki.admin.session")), null);
   assert.equal(await remembered(page), null);
@@ -562,8 +608,16 @@ async function check(browser) {
   await page.fill("[name=oldPassword]", "0000");
   await page.fill("[name=newPassword]", "test +& password");
   await page.fill("[name=confirmation]", "test +& password");
-  await page.click("#change-password button");
-  await page.waitForSelector("#change-password button:enabled");
+  await page.fill("[name=initialPassword]", "initial +& test");
+  await checkPasswordToggles(page, ["current-password", "new-password", "confirm-password", "initial-password"]);
+  await page.click("#add-admin .password-toggle");
+  await page.click('.tabs [aria-controls="entry"]');
+  await page.click('.tabs [aria-controls="settings"]');
+  assert.equal(await page.getAttribute("#initial-password", "type"), "password");
+  await page.click('.password-toggle[aria-controls="new-password"]');
+  await page.click("#change-password [type=submit]");
+  await page.waitForSelector("#change-password [type=submit]:enabled");
+  assert.equal(await page.getAttribute("#new-password", "type"), "password");
   const updated = await checkEncryption(page, "kiki", "test +& password");
   assert.notEqual(updated.id, firstPassword.id);
   assert.notDeepEqual(updated.iv, firstPassword.iv);
@@ -580,7 +634,10 @@ async function check(browser) {
   assert.equal(await username.inputValue(), "kiki");
   assert.equal(await password.inputValue(), "test +& password");
   assert.equal(await remember.isChecked(), true);
+  await checkPasswordToggles(page, ["login-password"]);
+  await page.click("#login .password-toggle");
   await username.fill("Harrison");
+  assert.equal(await password.getAttribute("type"), "password");
   assert.equal(await password.inputValue(), "");
   await page.reload();
   await page.waitForSelector("#login-panel");
@@ -595,7 +652,7 @@ async function check(browser) {
   assert.equal(await username.inputValue(), "");
   await username.fill("Harrison");
   await password.fill("0000");
-  await page.click("#login button");
+  await page.click("#login [type=submit]");
   await checkNavigation(page);
   await page.reload();
   await page.waitForSelector("#workspace");
@@ -624,6 +681,7 @@ async function check(browser) {
   assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes("Member01")), false);
   await checkSession(page);
   assert.deepEqual(errors, []);
+  console.log("PASS five password toggles, keyboard, responsive layout, masking and no accidental form submission");
   console.log("PASS AES-GCM, legacy migration, tamper detection, password rotation and independent session expiry");
   console.log("PASS Enter login, reload, idle deadline, background expiry, manual and cross-tab logout");
   console.log("PASS brand navigation, autocomplete, local cache, fixed header coordinates, reports, avatars, HTTP 405, credentials and responsive layout");

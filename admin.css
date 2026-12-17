@@ -96,6 +96,26 @@ h2 { font-size: 1.45rem; margin-bottom: 20px; }
 form, #avatar-form { display: grid; gap: 20px; max-width: none; }
 label { margin: 0; min-width: 0; }
 label input { display: block; margin-top: 6px; font-size: 1rem; font-weight: 400; }
+.password-field { position: relative; min-width: 0; align-self: start; }
+.password-field input { padding-right: 48px; }
+.password-field input::-ms-reveal { display: none; }
+.password-toggle {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--rose);
+}
+.password-toggle:is(:hover, :focus-visible, [aria-pressed="true"]) { background: #fff0f5; }
+.password-toggle:focus-visible { outline-offset: -2px; }
+.password-toggle[aria-pressed="false"] .eye-slash { display: none; }
 .remember-options { display: grid; gap: 8px; }
 #password-note { margin-left: 26px; font-size: .82rem; color: var(--muted); }
 .check { display: flex; align-items: center; gap: 9px; font-weight: 400; color: var(--muted); }

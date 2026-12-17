@@ -133,6 +133,36 @@ avatarFile.addEventListener("change", async () => {
   }
 });
 
+function setPasswordVisible(input, visible) {
+  const button = input.closest(".password-field").querySelector(".password-toggle");
+  input.type = visible ? "text" : "password";
+  button.setAttribute("aria-pressed", String(visible));
+  button.title = (visible ? "隱藏" : "顯示") + input.labels[0].textContent.trim();
+}
+
+function hidePasswords(root = document) {
+  for (const input of root.querySelectorAll('.password-field input[type="text"]')) {
+    setPasswordVisible(input, false);
+  }
+}
+
+const toggleTemplate = document.querySelector("#password-toggle").content;
+for (const field of document.querySelectorAll(".password-field")) {
+  const input = field.querySelector("input");
+  const button = toggleTemplate.firstElementChild.cloneNode(true);
+  input.spellcheck = false;
+  input.autocapitalize = "none";
+  input.setAttribute("autocorrect", "off");
+  button.setAttribute("aria-controls", input.id);
+  button.addEventListener("click", () => setPasswordVisible(input, input.type === "password"));
+  field.append(button);
+  setPasswordVisible(input, false);
+  button.setAttribute("aria-label", button.title);
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) hidePasswords();
+});
+
 async function saveLogin(account) {
   try {
     localStorage.removeItem(legacyPasswordKey);
@@ -182,6 +212,7 @@ async function restoreLogin() {
 }
 
 function forgetPassword() {
+  hidePasswords(login);
   rememberPassword.checked = false;
   if (autofilledFor) login.elements.password.value = "";
   autofilledFor = "";
@@ -204,6 +235,7 @@ remember.addEventListener("change", () => {
 login.elements.password.addEventListener("input", () => { autofilledFor = ""; });
 login.elements.username.addEventListener("input", () => {
   if (autofilledFor && login.elements.username.value.trim().toLowerCase() !== autofilledFor) {
+    hidePasswords(login);
     login.elements.password.value = "";
     autofilledFor = "";
     rememberPassword.checked = false;
@@ -219,6 +251,7 @@ if (window.ResizeObserver) {
 }
 
 function selectTab(button) {
+  hidePasswords();
   buyerSuggestions.close();
   for (const tab of tabs) {
     tab.setAttribute("aria-pressed", String(tab === button));
@@ -542,6 +575,7 @@ function onSubmit(form, operation, button) {
     event.preventDefault();
     if (busy) return;
     if (form !== login && !adminSession.check()) return;
+    hidePasswords(form);
     const fields = button ? {} : Object.fromEntries(new FormData(form));
     const controls = document.querySelectorAll("button:enabled, input:enabled, textarea:enabled");
     const submit = button || form.querySelector("[type=submit]");

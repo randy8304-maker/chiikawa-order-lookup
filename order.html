@@ -9,11 +9,11 @@
   <title>Genki 登單系統</title>
   <link rel="icon" type="image/jpeg" href="./genki-logo.jpg">
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./admin.css?v=sticky-tabs-1">
+  <link rel="stylesheet" href="./admin.css?v=password-eye-1">
   <script defer src="./config.js"></script>
   <script defer src="./buyer-suggestions.js?v=buyer-suggestions-2"></script>
   <script defer src="./admin-session.js?v=encrypted-login-1"></script>
-  <script defer src="./admin.js?v=encrypted-login-1"></script>
+  <script defer src="./admin.js?v=password-eye-1"></script>
 </head>
 <body>
   <header class="mast">
@@ -43,12 +43,24 @@
     </nav>
   </header>
   <main class="wrap">
+    <template id="password-toggle">
+      <button type="button" class="password-toggle">
+        <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 12Q6 4.5 12 4.5T22 12Q18 19.5 12 19.5T2 12Z"/>
+          <circle cx="12" cy="12" r="3.2"/>
+          <path class="eye-slash" d="M3 3L21 21"/>
+        </svg>
+      </button>
+    </template>
     <section class="login panel" id="login-panel" hidden>
       <img class="parcel" src="./parcel.webp" alt="" width="190" height="127">
       <h2>管理員登入</h2>
       <form id="login" method="post">
         <label>管理員帳號<input name="username" required autocomplete="username" enterkeyhint="go" autocapitalize="none" spellcheck="false"></label>
-        <label>密碼<input name="password" type="password" required autocomplete="current-password" enterkeyhint="go"></label>
+        <div class="password-field">
+          <label>密碼<input id="login-password" name="password" type="password" required autocomplete="current-password" enterkeyhint="go"></label>
+        </div>
         <div class="remember-options">
           <label class="check"><input type="checkbox" id="remember">在此裝置記住帳號</label>
           <label class="check"><input type="checkbox" id="remember-password" aria-describedby="password-note">記住密碼</label>
@@ -168,9 +180,15 @@
         <section class="panel">
           <h2>變更密碼</h2>
           <form id="change-password" method="post">
-            <label>目前密碼<input type="password" name="oldPassword" autocomplete="current-password" required></label>
-            <label>新密碼<input type="password" name="newPassword" autocomplete="new-password" required></label>
-            <label>確認新密碼<input type="password" name="confirmation" autocomplete="new-password" required></label>
+            <div class="password-field">
+              <label>目前密碼<input id="current-password" type="password" name="oldPassword" autocomplete="current-password" required></label>
+            </div>
+            <div class="password-field">
+              <label>新密碼<input id="new-password" type="password" name="newPassword" autocomplete="new-password" required></label>
+            </div>
+            <div class="password-field">
+              <label>確認新密碼<input id="confirm-password" type="password" name="confirmation" autocomplete="new-password" required></label>
+            </div>
             <button class="primary" type="submit">更新密碼</button>
             <p class="notice" role="status"></p>
           </form>
@@ -179,7 +197,9 @@
           <h2>新增管理員帳號</h2>
           <form id="add-admin" method="post" autocomplete="off">
             <label>新管理員帳號<input name="newUsername" required autocapitalize="none" spellcheck="false"></label>
-            <label>初始密碼<input type="password" name="initialPassword" autocomplete="new-password" placeholder="留空使用預設密碼 0000"></label>
+            <div class="password-field">
+              <label>初始密碼<input id="initial-password" type="password" name="initialPassword" autocomplete="new-password" placeholder="留空預設為 0000"></label>
+            </div>
             <button class="primary" type="submit">新增管理員</button>
             <p class="notice" role="status"></p>
           </form>

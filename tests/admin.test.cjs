@@ -24,9 +24,9 @@ test("首次管理請求建立兩組帳號，大小寫不影響登入，密碼�
   assert.equal(lock.held, false);
 });
 
-test("六種操作均拒絕密碼錯誤，管理員與訂單資料完整", () => {
+test("管理操作均拒絕密碼錯誤，管理員與訂單資料完整", () => {
   const { post, sheets } = fixture();
-  for (const action of ["admin_login", "create_order", "query_orders", "change_password", "add_admin", "save_avatar"]) {
+  for (const action of ["admin_login", "create_order", "query_orders", "get_buyer_suggestions", "change_password", "add_admin", "save_avatar"]) {
     const result = post({ ...order, action, password: "wrong", oldPassword: "wrong", newPassword: "new", newUsername: "New" });
     assert.equal(result.error, "invalid_credentials");
   }
@@ -181,6 +181,23 @@ test("批次格式或任一商品錯誤時不寫入任何一列", () => {
 });
 
 const query = { ...login, action: "query_orders", mode: "batch" };
+
+test("買家建議只讀 A 欄，忽略大小寫與空列，保留首次寫法並按最近出現排序", () => {
+  const { post, sheets } = fixture();
+  const params = { ...login, action: "get_buyer_suggestions" };
+  const sheet = sheets.orders;
+  sheet.rows.push([" Kiki ", "secret"], [123, "private"], [" kIKI"], [""], ["小白"], [" "]);
+  assert.equal(post({ ...params, password: "" }).error, "invalid_credentials");
+  assert.deepEqual(sheet.reads, []);
+  const result = post(params);
+  assert.deepEqual(sheet.reads, [[1, 1, 7, 1]]);
+  assert.deepEqual(result.buyers, [
+    { buyerId: "小白", count: 1 }, { buyerId: "Kiki", count: 2 }, { buyerId: "123", count: 1 },
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /secret|private|password_hash|verify_code/);
+  sheet.rows[0][0] = "verify_code";
+  assert.equal(post(params).error, "order_schema");
+});
 
 test("未授權或空白查詢不回傳任何訂單，買家查詢不外洩驗證碼、備註與物流", () => {
   const { post, sheets } = fixture();

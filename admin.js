@@ -186,6 +186,7 @@ login.elements.username.addEventListener("input", () => {
 });
 
 function selectTab(button) {
+  buyerSuggestions.close();
   for (const tab of tabs) {
     tab.setAttribute("aria-pressed", String(tab === button));
     document.getElementById(tab.getAttribute("aria-controls")).hidden = tab !== button;
@@ -204,6 +205,7 @@ function displaySession() {
 }
 
 const buyerInput = entry.elements.buyerIds;
+const buyerSuggestions = setupBuyerSuggestions(buyerInput, document.querySelector("#buyer-suggestions"));
 const itemList = document.querySelector("#items");
 const query = document.querySelector("#query-orders");
 const resultArea = document.querySelector("#report-result");
@@ -313,12 +315,7 @@ function renderReport(data) {
 }
 
 function parseBuyers() {
-  const unique = new Map();
-  for (const raw of buyerInput.value.split(/[\r\n,，]/)) {
-    const id = raw.trim();
-    if (id && !unique.has(id.toLowerCase())) unique.set(id.toLowerCase(), id);
-  }
-  return Array.from(unique.values());
+  return Array.from(buyerIdsFrom(buyerInput.value).values());
 }
 
 function updatePreview(count = parseBuyers().length) {
@@ -427,6 +424,7 @@ function showReceipt({ createdCount, summary }) {
 
 function logout() {
   session = null;
+  buyerSuggestions.reset();
   query.reset();
   selectMode("buyer");
   loadAvatar(null);
@@ -510,6 +508,7 @@ onSubmit(login, async fields => {
   displaySession();
   saveLogin();
   loadAvatar(data);
+  buyerSuggestions.load(send("get_buyer_suggestions", session));
 });
 
 onSubmit(avatarForm, async () => {
@@ -559,6 +558,8 @@ onSubmit(entry, async ({ month, batchName }) => {
   }
   message("");
   clearReport();
+  buyerSuggestions.close();
+  buyerSuggestions.record(result.summary);
   showReceipt(result);
 });
 

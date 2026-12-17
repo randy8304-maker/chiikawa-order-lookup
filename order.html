@@ -9,9 +9,10 @@
   <title>Genki 登單系統</title>
   <link rel="icon" type="image/jpeg" href="./genki-logo.jpg">
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./admin.css?v=batch-query-1">
+  <link rel="stylesheet" href="./admin.css?v=buyer-suggestions-1">
   <script defer src="./config.js"></script>
-  <script defer src="./admin.js?v=batch-query-1"></script>
+  <script defer src="./buyer-suggestions.js?v=buyer-suggestions-1"></script>
+  <script defer src="./admin.js?v=buyer-suggestions-1"></script>
 </head>
 <body>
   <header class="mast">
@@ -53,8 +54,12 @@
                 <label for="buyer-ids">買家社團 ID</label>
                 <span id="buyer-count" aria-live="polite"></span>
               </div>
-              <textarea id="buyer-ids" name="buyerIds" required rows="2" autocapitalize="none" spellcheck="false"
-                placeholder="輸入多位買家社團 ID，可用換行或逗號（, / ，）分隔"></textarea>
+              <div class="buyer-picker">
+                <textarea id="buyer-ids" name="buyerIds" required rows="2" autocapitalize="none" spellcheck="false"
+                  autocomplete="off" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="buyer-suggestions"
+                  placeholder="輸入或選擇社團 ID，可用換行、逗號、斜線或頓號分隔"></textarea>
+                <ul id="buyer-suggestions" role="listbox" aria-label="買家社團 ID 建議" hidden></ul>
+              </div>
               <ul class="tags" id="buyer-tags" aria-label="買家清單"></ul>
             </div>
             <div class="batch-fields">

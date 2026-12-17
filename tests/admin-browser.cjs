@@ -30,6 +30,66 @@ async function checkNavigation(page) {
   }
 }
 
+async function checkSuggestions(page) {
+  const input = page.locator("#buyer-ids");
+  const menu = page.locator("#buyer-suggestions");
+  const names = () => menu.locator('[role="option"] span').allTextContents();
+  const selected = () => menu.locator('[aria-selected="true"] span').textContent();
+  const header = await page.locator(".bar").boundingBox();
+  const products = await page.locator(".products").boundingBox();
+  await input.click();
+  await menu.waitFor();
+  assert.equal((await names()).length, 10);
+  assert.equal((await names())[0], "小八貓");
+  assert.deepEqual(await page.locator(".bar").boundingBox(), header);
+  assert.deepEqual(await page.locator(".products").boundingBox(), products);
+  assert.ok(await menu.evaluate(list => list.scrollHeight > list.clientHeight));
+  for (const key of ["k", "K"]) {
+    await input.fill(key);
+    assert.deepEqual(await names(), ["Kiki", "Kuma", "Mika"]);
+  }
+  await input.press("ArrowDown");
+  assert.equal(await selected(), "Kiki");
+  await input.press("ArrowDown");
+  assert.equal(await selected(), "Kuma");
+  await input.press("ArrowUp");
+  assert.equal(await selected(), "Kiki");
+  await input.press("Enter");
+  assert.equal(await input.inputValue(), "Kiki\n");
+  assert.equal(await input.evaluate(node => node.selectionStart), 5);
+  assert.ok(!(await names()).includes("Kiki"));
+  await input.press("Escape");
+  assert.ok(await menu.isHidden());
+  await input.click();
+  await menu.waitFor();
+  await page.click("#operator");
+  assert.ok(await menu.isHidden());
+
+  const prefix = "小白\nKUMA,甲，乙/丙、";
+  await input.fill(prefix + "ki\n後一位");
+  await input.evaluate((node, position) => node.setSelectionRange(position, position), prefix.length + 1);
+  await menu.getByText("Kiki", { exact: true }).click();
+  assert.equal(await input.inputValue(), prefix + "Kiki\n\n後一位");
+  assert.equal(await input.evaluate(node => node.selectionStart), prefix.length + 5);
+  assert.ok(await input.evaluate(node => node === document.activeElement));
+  assert.deepEqual(await page.locator("#buyer-tags li").allTextContents(), ["小白", "KUMA", "甲", "乙", "丙", "Kiki", "後一位"]);
+  await input.press("k");
+  assert.deepEqual(await names(), ["Mika"]);
+  await input.dispatchEvent("compositionstart");
+  assert.ok(await menu.isHidden());
+  await input.dispatchEvent("compositionend");
+  await menu.waitFor();
+  await input.press("Tab");
+  assert.ok(await menu.isHidden());
+  await input.fill("");
+  await input.press("Escape");
+  await input.fill("member");
+  await menu.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await menu.getByText("Member01", { exact: true }).waitFor();
+  await input.fill("");
+  await input.press("Escape");
+}
+
 async function checkOrderReports(page) {
   const tab = id => page.click('[aria-controls="' + id + '"]');
   const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
@@ -46,6 +106,10 @@ async function checkOrderReports(page) {
   await page.click("#create-order [type=submit]");
   await page.waitForSelector("#receipt");
   assert.match(await page.textContent("#summary"), /12\/18 吉伊卡哇/);
+  await page.click("#next");
+  await page.waitForSelector("#buyer-suggestions");
+  assert.ok(await page.locator("#buyer-suggestions").getByText("Alice", { exact: true }).isVisible());
+  assert.ok(await page.locator("#buyer-suggestions").getByText("小白", { exact: true }).isVisible());
   await tab("reports");
   await page.fill("#buyer-filter input", "ALICE");
   const search = () => page.click("#query-orders [type=submit]");
@@ -82,6 +146,11 @@ async function checkOrderReports(page) {
 
 async function check(browser) {
   const { post, sheets } = fixture();
+  for (let i = 1; i <= 50; i++) sheets.orders.rows.push(["Member" + String(i).padStart(2, "0"), "", "2025-03"]);
+  for (const id of ["Kuma", "春", "夏", "秋", "冬", "桃", "櫻", "Kiki", "星", "月", " kIKI ", "Mika", "小八貓"]) {
+    sheets.orders.rows.push([id, "", "2025-04"]);
+  }
+  let suggestionRequests = 0;
   const context = await browser.newContext({ offline: true, serviceWorkers: "block" });
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
@@ -99,6 +168,7 @@ async function check(browser) {
       assert.equal(request.resourceType(), "fetch");
       assert.match(request.headers()["content-type"], /^application\/x-www-form-urlencoded/);
       const params = Object.fromEntries(new URLSearchParams(request.postData()));
+      if (params.action === "get_buyer_suggestions") suggestionRequests++;
       if (params.action === "save_avatar") {
         saves++;
         if (failSave) return route.fulfill({ status: 405, body: "Not Allowed" });
@@ -135,7 +205,9 @@ async function check(browser) {
   await password.fill("0000");
   await page.click("#login button");
   await checkNavigation(page);
+  await checkSuggestions(page);
   await checkOrderReports(page);
+  assert.equal(suggestionRequests, 1);
   assert.equal(await saved(), "0000");
   assert.equal(await page.locator("#save-avatar").evaluate(b => b.type === "button" && !b.form), true);
   await page.evaluate(() => {
@@ -194,8 +266,13 @@ async function check(browser) {
   await checkNavigation(page);
   assert.equal(await page.textContent("#operator"), "Harrison");
   assert.equal(await page.locator("#report-result table").count(), 0);
+  await page.click("#buyer-ids");
+  await page.waitForSelector("#buyer-suggestions");
+  await page.click("#logout");
+  assert.equal(await page.locator("#buyer-suggestions li").count(), 0);
+  assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes("Member01")), false);
   assert.deepEqual(errors, []);
-  console.log("PASS fixed header coordinates, buyer and batch reports, avatars, HTTP 405, credentials and responsive layout");
+  console.log("PASS autocomplete, local cache, fixed header coordinates, reports, avatars, HTTP 405, credentials and responsive layout");
 }
 
 (async () => {

@@ -203,7 +203,7 @@ function adminAvatar_(sheet, row, params, success, cache, avatarKey) {
 
 function handleAdmin_(params) {
   const { action } = params;
-  if (!["admin_login", "create_order", "query_orders", "change_password", "add_admin", "save_avatar"].includes(action)) {
+  if (!["admin_login", "create_order", "query_orders", "get_buyer_suggestions", "change_password", "add_admin", "save_avatar"].includes(action)) {
     return error_("unknown_action", "不支援的操作。");
   }
   const key = String(params.username ?? "").trim().toLowerCase();
@@ -255,6 +255,7 @@ function handleAdmin_(params) {
   }
   if (action === "create_order") return createOrder_(book || orderBook_(settings), params, success);
   if (action === "query_orders") return queryOrders_(book || orderBook_(settings), params, success);
+  if (action === "get_buyer_suggestions") return getBuyerSuggestions_(book || orderBook_(settings), success);
 
   if (action === "change_password") {
     const newPassword = String(params.newPassword ?? "");
@@ -283,6 +284,27 @@ function handleAdmin_(params) {
   sheet.getRange(nextRow, 1, 1, ADMIN_COLUMNS.length).setValues([adminRow_(newUsername, initialPassword)]);
   SpreadsheetApp.flush();
   return json_({ ...success, newUsername });
+}
+
+// 訂單沒有建立時間，依最後出現的列由新到舊回傳，保留首次登記的大小寫。
+function getBuyerSuggestions_(book, success) {
+  const sheet = book.getSheetByName("orders");
+  if (!sheet) return error_("orders_missing", "找不到 orders 工作表。");
+  const rows = sheet.getRange(1, 1, Math.max(sheet.getLastRow(), 1), 1).getValues();
+  if (String(rows[0][0]).trim() !== "buyerId") {
+    return error_("order_schema", "請確認 orders 的 A 欄是 buyerId。");
+  }
+  const buyers = new Map();
+  for (let i = 1; i < rows.length; i++) {
+    const buyerId = cellText_(rows[i][0]).trim();
+    if (!buyerId) continue;
+    const key = buyerId.toLowerCase();
+    const buyer = buyers.get(key) || { buyerId, count: 0 };
+    buyer.count++;
+    buyers.delete(key);
+    buyers.set(key, buyer);
+  }
+  return json_({ ...success, buyers: Array.from(buyers.values()).reverse() });
 }
 
 function orderCents_(value) {

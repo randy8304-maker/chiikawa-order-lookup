@@ -95,6 +95,39 @@ label input { display: block; margin-top: 6px; font-size: 1rem; font-weight: 400
 .batch { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 34%); gap: 20px; }
 .batch-fields { display: grid; gap: 12px; align-content: start; min-width: 0; }
 #buyer-ids { min-height: 136px; }
+.buyer-picker { position: relative; min-width: 0; }
+#buyer-suggestions {
+  position: absolute;
+  z-index: 3;
+  inset: calc(100% + 7px) 0 auto;
+  max-height: min(270px, 38vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  background: #fff;
+  border: 1px solid #e6c5d2;
+  border-radius: 15px;
+  box-shadow: 0 10px 26px #79314e1c, 0 2px 6px #79314e0c;
+  scrollbar-color: #e5bacb transparent;
+  scrollbar-width: thin;
+}
+#buyer-suggestions li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+#buyer-suggestions small { flex: none; color: var(--muted); font-weight: 400; font-size: .8rem; }
+#buyer-suggestions li:hover { background: #fff4f7; }
+#buyer-suggestions li[aria-selected=true] { color: #79314e; background: #f9e1eb; }
 .report-modes { display: inline-flex; padding: 4px; gap: 3px; background: #fff2f6; border-radius: 14px; margin-bottom: 20px; }
 .report-modes button {
   border: 1px solid transparent;

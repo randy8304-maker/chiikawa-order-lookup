@@ -267,7 +267,7 @@ document.querySelector("#brand-home").addEventListener("click", () => {
   if (!session) return window.scrollTo(0, 0);
   selectTab(tabs[0]);
   // 只有登記完成的摘要頁需要開新表單，尚未送出的內容原樣保留。
-  if (!receipt.hidden) resetOrder(true);
+  if (!receipt.hidden) nextOrder();
 });
 
 document.querySelector("#account-settings").addEventListener("click", () => {
@@ -285,6 +285,8 @@ function displaySession() {
 
 const buyerInput = entry.elements.buyerIds;
 const itemList = document.querySelector("#items");
+const draftStatus = document.querySelector("#draft-status");
+let lastDraft;
 const query = document.querySelector("#query-orders");
 const buyerSuggestions = setupBuyerSuggestions(
   { input: buyerInput, menu: document.querySelector("#buyer-suggestions") },
@@ -444,42 +446,110 @@ function updateItems() {
   updatePreview();
 }
 
-function addItem() {
+function draftKey() {
+  return "genki.admin.orderDraft." + session.username.trim().toLowerCase();
+}
+
+function draftMessage(text, error = false) {
+  if (draftStatus.textContent !== text) draftStatus.textContent = text;
+  draftStatus.classList.toggle("error", error);
+}
+
+// 保存原始輸入（含換行、未填完的數字），送單時才整理買家名單及批次。
+function orderDraft() {
+  return {
+    requestId, buyerIds: buyerInput.value, month: entry.elements.month.value,
+    batchName: entry.elements.batchName.value,
+    items: Array.from(itemList.children, row =>
+      Object.fromEntries(Array.from(row.querySelectorAll("input"), input => [input.name, input.value]))
+    ),
+  };
+}
+
+function saveDraft() {
+  if (!session || entry.hidden) return;
+  const snapshot = JSON.stringify(orderDraft());
+  // 欄位失焦時的 change 可能重複先前的 input，避免覆蓋另一分頁較新的內容。
+  if (snapshot === lastDraft) return;
+  try {
+    localStorage.setItem(draftKey(), snapshot);
+    lastDraft = snapshot;
+    draftMessage("草稿已儲存在此瀏覽器");
+  } catch {
+    draftMessage("草稿儲存失敗，請勿重新整理或關閉頁面。", true);
+  }
+}
+
+function restoreDraft() {
+  try {
+    const raw = localStorage.getItem(draftKey());
+    if (raw === null) return resetOrder();
+    const draft = JSON.parse(raw);
+    const validItem = item => ["name", "quantity", "amount", "deposit"].every(key => typeof item?.[key] === "string");
+    if (!draft?.requestId || !["requestId", "buyerIds", "month", "batchName"].every(key => typeof draft[key] === "string") ||
+        !Array.isArray(draft.items) || !draft.items.length || !draft.items.every(validItem)) {
+      throw new Error("Invalid draft");
+    }
+    resetOrder(draft);
+    draftMessage("已還原此帳號在本機的草稿");
+  } catch {
+    resetOrder();
+    draftMessage("無法讀取本機草稿，請確認內容後再送出。", true);
+  }
+}
+
+function addItem(item) {
   const row = document.querySelector("#item-template").content.firstElementChild.cloneNode(true);
+  if (item) {
+    for (const input of row.querySelectorAll("input")) input.value = item[input.name];
+  }
   row.addEventListener("input", () => updateBalance(row));
   row.querySelector(".remove-item").addEventListener("click", () => {
     row.remove();
     updateItems();
+    saveDraft();
   });
   itemList.append(row);
   updateBalance(row);
-  updateItems();
   return row;
 }
 
 buyerInput.addEventListener("input", updateBuyers);
+entry.addEventListener("input", saveDraft);
+entry.addEventListener("change", saveDraft);
 document.querySelector("#add-item").addEventListener("click", () => {
-  addItem().querySelector("[name=name]").focus();
+  const row = addItem();
+  updateItems();
+  saveDraft();
+  row.querySelector("[name=name]").focus();
 });
 
-function resetOrder(keepMonth) {
-  const month = entry.elements.month.value;
-  const batchName = entry.elements.batchName.value;
+function resetOrder(values = {}) {
   entry.reset();
-  if (keepMonth) entry.elements.batchName.value = batchName;
-  entry.elements.month.value = keepMonth ? month :
+  buyerInput.value = values.buyerIds ?? "";
+  entry.elements.batchName.value = values.batchName ?? "";
+  entry.elements.month.value = values.month ??
     new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit" }).format(new Date());
-  requestId = crypto.randomUUID();
+  // 重試時沿用原編號，讓後端能辨識回應遺失的同一筆登記。
+  requestId = values.requestId ?? crypto.randomUUID();
   entry.hidden = false;
   receipt.hidden = true;
   document.querySelector("#summary").replaceChildren();
   itemList.replaceChildren();
-  addItem();
+  if (values.items) values.items.forEach(addItem);
+  else addItem();
+  updateItems();
   updateBuyers();
+  lastDraft = JSON.stringify(orderDraft());
+  draftMessage("草稿會自動儲存在此瀏覽器");
+}
+
+function nextOrder() {
+  resetOrder({ month: entry.elements.month.value, batchName: entry.elements.batchName.value });
 }
 
 document.querySelector("#next").addEventListener("click", () => {
-  resetOrder(true);
+  nextOrder();
   message("");
   buyerInput.focus();
 });
@@ -520,7 +590,7 @@ function logout(reason = "") {
   document.querySelectorAll(".notice").forEach(node => { node.textContent = ""; });
   change.reset();
   add.reset();
-  resetOrder(false);
+  resetOrder();
   login.elements.password.value = "";
   if (!remember.checked) login.elements.username.value = "";
   displaySession();
@@ -602,7 +672,7 @@ function enterWorkspace(data, password) {
   autofilledFor = "";
   login.elements.username.value = data.username;
   login.elements.password.value = "";
-  resetOrder(false);
+  restoreDraft();
   displaySession();
   loadAvatar(data);
   buyerSuggestions.load(send("get_buyer_suggestions", session));
@@ -657,16 +727,22 @@ onSubmit(entry, async ({ month, batchName }) => {
     throw new Error("尚未送出。請更新 Apps Script 部署並重新登入，以儲存開團批次。");
   }
   const buyerIds = parseBuyers();
-  const items = Array.from(itemList.children, row =>
-    Object.fromEntries(Array.from(row.querySelectorAll("input"), input => [input.name, input.value]))
-  );
+  const draft = orderDraft();
+  const { items } = draft;
   const result = await send("create_order", {
     ...session, requestId, month, batchName, buyerIds: JSON.stringify(buyerIds), items: JSON.stringify(items),
   });
   if (!result.summary || result.createdCount !== buyerIds.length * items.length) {
     throw new Error("無法確認登記筆數，請先核對試算表。");
   }
-  message("");
+  // 送單期間其他分頁可能已經更新草稿，只清除此筆送出的版本。
+  try {
+    const key = draftKey();
+    if (localStorage.getItem(key) === JSON.stringify(draft)) localStorage.removeItem(key);
+    message("");
+  } catch {
+    message("訂單已登記，但無法清除本機草稿，請勿重複送出。", true);
+  }
   clearReport();
   buyerSuggestions.close();
   buyerSuggestions.record(result.summary);

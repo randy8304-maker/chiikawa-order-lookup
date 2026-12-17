@@ -255,6 +255,8 @@ output { display: block; margin-top: 6px; padding-block: 12px; font-size: 1rem; 
 #add-item:hover { background: var(--blush); }
 .preview { padding: 14px; border-radius: 12px; background: #fff3f7; color: #79314e; text-align: center; text-wrap: balance; }
 .preview strong { display: inline-block; }
+#draft-status { margin-top: 4px; font-size: .85rem; color: var(--muted); }
+#draft-status.error { color: #922540; font-weight: 700; }
 #summary { display: grid; grid-template-columns: auto 1fr; gap: 12px 24px; margin: 0 0 24px; }
 dt { color: var(--muted); }
 dd { text-align: right; font-weight: 650; margin: 0; overflow-wrap: anywhere; }

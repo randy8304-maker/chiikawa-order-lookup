@@ -9,11 +9,11 @@
   <title>Genki 登單系統</title>
   <link rel="icon" type="image/jpeg" href="./genki-logo.jpg">
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./admin.css?v=password-eye-1">
+  <link rel="stylesheet" href="./admin.css?v=order-draft-1">
   <script defer src="./config.js"></script>
   <script defer src="./buyer-suggestions.js?v=buyer-suggestions-2"></script>
   <script defer src="./admin-session.js?v=encrypted-login-1"></script>
-  <script defer src="./admin.js?v=password-eye-1"></script>
+  <script defer src="./admin.js?v=order-draft-1"></script>
 </head>
 <body>
   <header class="mast">
@@ -97,7 +97,10 @@
             <div id="items"></div>
             <button type="button" id="add-item" class="copy">＋ 新增商品</button>
           </div>
-          <div class="preview" aria-live="polite">將一次建立 <strong id="preview"></strong></div>
+          <div class="preview">
+            <p aria-live="polite">將一次建立 <strong id="preview"></strong></p>
+            <p id="draft-status" role="status"></p>
+          </div>
           <button class="primary" type="submit">送出訂單</button>
         </form>
         <template id="item-template">

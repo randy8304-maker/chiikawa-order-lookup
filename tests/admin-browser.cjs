@@ -402,6 +402,118 @@ async function checkMigration(page) {
   await page.reload();
 }
 
+async function checkDrafts(page, post, orders) {
+  const signIn = async (username, password) => {
+    await page.fill("#login [name=username]", username);
+    await page.fill("#login [name=password]", password);
+    await page.press("#login [name=password]", "Enter");
+    await page.waitForSelector("#workspace");
+  };
+  const draft = account => page.evaluate(key => JSON.parse(localStorage.getItem("genki.admin.orderDraft." + key)), account);
+  const reload = async () => {
+    await page.reload();
+    await page.waitForSelector("#workspace");
+    assert.ok(await page.isVisible("#create-order"));
+  };
+  const buyers = " 小兔兔，KiKi\nkiki\n";
+  const batch = " 12/18 冬季小物 ";
+  const items = page.locator("#items .item");
+  const submit = "#create-order [type=submit]";
+  await signIn("KIKI", "test +& password");
+  await page.fill("#buyer-ids", buyers);
+  await page.fill("#create-order [name=month]", "2025-12");
+  await page.fill("#create-order [name=batchName]", batch);
+  await page.fill("#items [name=name]", "吊飾");
+  await page.fill("#items [name=quantity]", "2");
+  await page.fill("#items [name=amount]", "510.50");
+  await page.fill("#items [name=deposit]", "100.50");
+  await page.click("#add-item");
+  await items.last().locator("[name=name]").fill("待刪除");
+  await page.click("#add-item");
+  await items.last().locator("[name=name]").fill("布偶");
+  await items.last().locator("[name=quantity]").fill("");
+  await items.nth(1).locator(".remove-item").click();
+  await reload();
+  assert.equal(await page.inputValue("#buyer-ids"), buyers);
+  assert.deepEqual(await page.locator("#buyer-tags li").allTextContents(), ["小兔兔", "KiKi"]);
+  assert.equal(await page.inputValue("#create-order [name=month]"), "2025-12");
+  assert.equal(await page.inputValue("#create-order [name=batchName]"), batch);
+  assert.equal(await items.count(), 2);
+  assert.deepEqual(await items.locator("input").evaluateAll(inputs => inputs.map(i => i.value)),
+    ["吊飾", "2", "510.50", "100.50", "布偶", "", "0", "0"]);
+  assert.match(await items.first().locator("output").textContent(), /410/);
+  assert.match(await page.textContent("#preview"), /2 位買家 × 2 樣商品 = 4 筆訂單/);
+  assert.match(await page.textContent("#draft-status"), /已還原/);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+  await items.last().locator("[name=quantity]").fill("3");
+  const original = await draft("kiki");
+  assert.deepEqual(Object.keys(original).sort(), ["batchName", "buyerIds", "items", "month", "requestId"]);
+  await page.click("#logout");
+  await signIn("Harrison", "0000");
+  assert.equal(await page.inputValue("#buyer-ids"), "");
+  assert.equal(await items.count(), 1);
+  await page.fill("#buyer-ids", "另一位買家");
+  await page.click("#logout");
+  await signIn("kiki", "test +& password");
+  assert.equal(await page.inputValue("#buyer-ids"), buyers);
+  assert.equal(await items.last().locator("[name=quantity]").inputValue(), "3");
+
+  // 模擬後端完成寫入後網路中斷，重新整理再送出也不能重複登記。
+  const before = orders.rows.length;
+  const loseResponse = route => {
+    const fields = Object.fromEntries(new URLSearchParams(route.request().postData()));
+    if (fields.action !== "create_order") return route.fallback();
+    assert.equal(post(fields).createdCount, 4);
+    return route.abort();
+  };
+  await page.route("**/api", loseResponse);
+  await page.click(submit);
+  await page.waitForSelector("#feedback.error");
+  await page.unroute("**/api", loseResponse);
+  assert.equal(orders.rows.length, before + 4);
+  assert.deepEqual(await draft("kiki"), original);
+  await reload();
+  await page.click(submit);
+  await page.waitForSelector("#receipt");
+  assert.equal(orders.rows.length, before + 4);
+  assert.equal(await draft("kiki"), null);
+  assert.equal((await draft("harrison")).buyerIds, "另一位買家");
+  await reload();
+  assert.equal(await page.inputValue("#buyer-ids"), "");
+  assert.equal(await page.inputValue("#create-order [name=batchName]"), "");
+  assert.equal(await items.count(), 1);
+  assert.equal(await items.first().locator("[name=name]").inputValue(), "");
+  await page.click("#logout");
+  await signIn("hARRISON", "0000");
+  assert.equal(await page.inputValue("#buyer-ids"), "另一位買家");
+  await page.fill("#items [name=name]", "商品 A");
+  const second = await page.context().newPage();
+  second.setDefaultTimeout(5000);
+  await second.goto(page.url());
+  await second.fill("#items [name=name]", "另一分頁修改的商品 B");
+  await page.click(submit);
+  await page.waitForSelector("#receipt");
+  assert.equal((await draft("harrison")).items[0].name, "另一分頁修改的商品 B");
+  await second.close();
+
+  await page.evaluate(() => localStorage.setItem("genki.admin.orderDraft.harrison", "{"));
+  await reload();
+  assert.equal(await items.count(), 1);
+  assert.match(await page.textContent("#draft-status"), /無法讀取/);
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("genki.admin.orderDraft.")) throw new DOMException("Full", "QuotaExceededError");
+      return set.call(this, key, value);
+    };
+  });
+  await page.fill("#buyer-ids", "保留在畫面");
+  assert.equal(await page.inputValue("#buyer-ids"), "保留在畫面");
+  assert.match(await page.textContent("#draft-status"), /儲存失敗/);
+  await page.evaluate(() => localStorage.removeItem("genki.admin.orderDraft.harrison"));
+  await page.click("#logout");
+}
+
 async function checkSession(page) {
   const state = () => page.evaluate(() => JSON.parse(localStorage.getItem("genki.admin.session")));
   const idle = 30 * 60 * 1000;
@@ -679,8 +791,10 @@ async function check(browser) {
   assert.equal(await page.locator("#buyer-suggestions li").count(), 0);
   assert.equal(await page.locator("#query-buyer-suggestions li").count(), 0);
   assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes("Member01")), false);
+  await checkDrafts(page, post, sheets.orders);
   await checkSession(page);
   assert.deepEqual(errors, []);
+  console.log("PASS per-admin drafts, F5, partial item edits, totals, retry after response loss and cleanup");
   console.log("PASS five password toggles, keyboard, responsive layout, masking and no accidental form submission");
   console.log("PASS AES-GCM, legacy migration, tamper detection, password rotation and independent session expiry");
   console.log("PASS Enter login, reload, idle deadline, background expiry, manual and cross-tab logout");

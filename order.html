@@ -12,7 +12,8 @@
   <link rel="stylesheet" href="./admin.css?v=sticky-tabs-1">
   <script defer src="./config.js"></script>
   <script defer src="./buyer-suggestions.js?v=buyer-suggestions-2"></script>
-  <script defer src="./admin.js?v=sticky-tabs-1"></script>
+  <script defer src="./admin-session.js?v=session-1"></script>
+  <script defer src="./admin.js?v=session-1"></script>
 </head>
 <body>
   <header class="mast">
@@ -42,12 +43,12 @@
     </nav>
   </header>
   <main class="wrap">
-    <section class="login panel" id="login-panel">
+    <section class="login panel" id="login-panel" hidden>
       <img class="parcel" src="./parcel.webp" alt="" width="190" height="127">
       <h2>管理員登入</h2>
       <form id="login" method="post">
-        <label>管理員帳號<input name="username" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
-        <label>密碼<input name="password" type="password" required autocomplete="current-password"></label>
+        <label>管理員帳號<input name="username" required autocomplete="username" enterkeyhint="go" autocapitalize="none" spellcheck="false"></label>
+        <label>密碼<input name="password" type="password" required autocomplete="current-password" enterkeyhint="go"></label>
         <div class="remember-options">
           <label class="check"><input type="checkbox" id="remember">在此裝置記住帳號</label>
           <label class="check"><input type="checkbox" id="remember-password" aria-describedby="password-note">記住密碼</label>

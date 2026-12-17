@@ -21,6 +21,7 @@ const tabs = document.querySelectorAll(".tabs button");
 const receipt = document.querySelector("#receipt");
 const rememberedKey = "genki.admin.username";
 const passwordKey = "genki.admin.password";
+const adminSession = createAdminSession(logout);
 const currency = new Intl.NumberFormat("zh-TW", { style: "currency", currency: "TWD" });
 let session = null;
 let supportsBatchName = false;
@@ -451,8 +452,10 @@ function showReceipt({ createdCount, summary }) {
   receipt.querySelector("h2").focus();
 }
 
-function logout() {
+function logout(reason = "") {
+  adminSession.clear();
   session = null;
+  supportsBatchName = false;
   buyerSuggestions.reset();
   query.reset();
   selectMode("buyer");
@@ -464,11 +467,14 @@ function logout() {
   login.elements.password.value = "";
   if (!remember.checked) login.elements.username.value = "";
   displaySession();
+  if (reason) message(reason);
 }
 
-document.querySelector("#logout").addEventListener("click", logout);
+document.querySelector("#logout").addEventListener("click", () => logout());
 
 async function send(action, fields) {
+  const owner = session;
+  if (action !== "admin_login" && !adminSession.check()) throw new Error("請重新登入。");
   if (!ORDER_CONFIG.apiUrl) throw new Error("請先設定管理服務網址。");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
@@ -492,6 +498,11 @@ async function send(action, fields) {
     clearTimeout(timer);
   }
 
+  if (owner && (owner !== session || !adminSession.check())) throw new Error("登入已結束。");
+  if (owner && data?.error === "invalid_credentials" && action !== "change_password") {
+    logout("登入憑證已失效，請重新登入。");
+    throw new Error("登入已結束。");
+  }
   if (data?.error === "missing_id") throw new Error("請先更新 Apps Script 的管理功能部署版本。");
   if (data?.ok !== true) throw new Error(data?.message || "操作失敗，請稍後再試。");
   if (data.role !== "admin" || typeof data.username !== "string" ||
@@ -506,6 +517,7 @@ function onSubmit(form, operation, button) {
   target.addEventListener(button ? "click" : "submit", async event => {
     event.preventDefault();
     if (busy) return;
+    if (form !== login && !adminSession.check()) return;
     const fields = button ? {} : Object.fromEntries(new FormData(form));
     const controls = document.querySelectorAll("button:enabled, input:enabled, textarea:enabled");
     const submit = button || form.querySelector("[type=submit]");
@@ -517,7 +529,7 @@ function onSubmit(form, operation, button) {
     try {
       await operation(fields);
     } catch (error) {
-      message(error.message, true, form);
+      if (form === login || session) message(error.message, true, form);
     } finally {
       busy = false;
       submit.textContent = label;
@@ -526,18 +538,27 @@ function onSubmit(form, operation, button) {
   });
 }
 
-onSubmit(login, async fields => {
-  const data = await send("admin_login", fields);
-  session = { username: data.username, password: fields.password };
+function enterWorkspace(data, password) {
+  session = { username: data.username, password };
   supportsBatchName = data.supportsBatchName === true;
   autofilledFor = "";
   login.elements.username.value = data.username;
   login.elements.password.value = "";
   resetOrder(false);
   displaySession();
-  saveLogin();
   loadAvatar(data);
   buyerSuggestions.load(send("get_buyer_suggestions", session));
+}
+
+const persistenceWarning = "瀏覽器無法保存工作階段，重新整理後需再次登入。";
+onSubmit(login, async fields => {
+  const data = await send("admin_login", fields);
+  const saved = await adminSession.start({ username: data.username, password: fields.password }, {
+    supportsBatchName: data.supportsBatchName === true, avatarSync: typeof data.avatar === "string",
+  });
+  enterWorkspace(data, fields.password);
+  saveLogin();
+  if (!saved) message(persistenceWarning);
 });
 
 onSubmit(avatarForm, async () => {
@@ -597,8 +618,9 @@ onSubmit(change, async ({ oldPassword, newPassword, confirmation }) => {
   if (newPassword !== confirmation) throw new Error("兩次輸入的新密碼不一致。");
   await send("change_password", { username: session.username, oldPassword, newPassword });
   session.password = newPassword;
+  const saved = await adminSession.start(session, { supportsBatchName, avatarSync });
   change.reset();
-  message("密碼已更新。", false, change);
+  message("密碼已更新。" + (saved ? "" : persistenceWarning), false, change);
   try {
     if (rememberPassword.checked && localStorage.getItem(rememberedKey) === session.username &&
         localStorage.getItem(passwordKey) === oldPassword) {
@@ -613,4 +635,16 @@ onSubmit(add, async fields => {
   const result = await send("add_admin", { ...session, ...fields });
   add.reset();
   message("已新增管理員「" + result.newUsername + "」。", false, add);
+});
+
+history.scrollRestoration = "manual";
+adminSession.restore().then(saved => {
+  if (saved) {
+    enterWorkspace({
+      username: saved.username, supportsBatchName: saved.supportsBatchName,
+      avatar: saved.avatarSync ? "" : undefined,
+    }, saved.password);
+  } else {
+    document.querySelector("#login-panel").hidden = false;
+  }
 });

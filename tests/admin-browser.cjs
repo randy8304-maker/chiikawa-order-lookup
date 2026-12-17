@@ -302,6 +302,90 @@ async function checkOrderReports(page, requests) {
   await tab("settings");
 }
 
+async function checkSession(page) {
+  const state = () => page.evaluate(() => JSON.parse(localStorage.getItem("genki.admin.session")));
+  const idle = 30 * 60 * 1000;
+  const signIn = async () => {
+    await page.fill("#login [name=username]", "harrison");
+    await page.fill("#login [name=password]", "0000");
+    await page.press("#login [name=password]", "Enter");
+    await page.waitForSelector("#workspace");
+    assert.equal(await page.textContent("#operator"), "Harrison");
+  };
+  const signedOut = async () => {
+    await page.waitForSelector("#login-panel");
+    assert.ok(await page.isHidden("#workspace") && await page.isHidden("#admin-nav"));
+    assert.equal(await state(), null);
+    assert.equal(await page.inputValue("#login [name=password]"), "");
+  };
+  await signedOut();
+  await page.reload();
+  await signedOut();
+
+  await page.clock.install({ time: new Date("2026-12-17T01:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-12-17T01:01:00Z"));
+  await page.reload();
+  await signIn();
+  const initial = await state();
+  assert.equal(initial.username, "Harrison");
+  assert.ok(Number.isSafeInteger(initial.lastActiveAt));
+  assert.equal(initial.password, undefined);
+  assert.equal(await page.evaluate(() => localStorage.getItem("genki.admin.password")), null);
+  await page.clock.fastForward(idle - 1000);
+  await page.reload();
+  await page.waitForSelector("#workspace");
+  assert.equal((await state()).lastActiveAt, initial.lastActiveAt);
+  assert.ok(await page.isHidden("#login-panel"));
+  await page.keyboard.press("Shift");
+  const renewed = await state();
+  assert.equal(renewed.lastActiveAt, initial.lastActiveAt + idle - 1000);
+  await page.clock.fastForward(idle - 1);
+  assert.ok(await page.isVisible("#workspace"));
+  await page.clock.fastForward(1);
+  await signedOut();
+  assert.match(await page.textContent("#feedback"), /閒置 30 分鐘/);
+
+  // 模擬背景分頁的計時器未執行就收到操作，不能因此延長過期的登入。
+  await signIn();
+  await page.clock.setSystemTime(new Date((await state()).lastActiveAt + idle));
+  await page.keyboard.press("Shift");
+  await signedOut();
+
+  await signIn();
+  const url = page.url();
+  await page.goto("about:blank");
+  await page.clock.fastForward(idle);
+  await page.goto(url);
+  await signedOut();
+  assert.match(await page.textContent("#feedback"), /閒置 30 分鐘/);
+
+  await signIn();
+  const second = await page.context().newPage();
+  await second.goto(page.url());
+  await second.waitForSelector("#workspace", { timeout: 5000 });
+  await second.click("#logout");
+  await signedOut();
+  await second.close();
+
+  await signIn();
+  await page.evaluate(() => {
+    const record = JSON.parse(localStorage.getItem("genki.admin.session"));
+    record.cipher[0] ^= 1;
+    localStorage.setItem("genki.admin.session", JSON.stringify(record));
+  });
+  await page.reload();
+  await signedOut();
+  assert.match(await page.textContent("#feedback"), /無法恢復/);
+
+  // 無法保存金鑰時只維持本頁登入，仍受閒置期限限制。
+  await page.evaluate(() => Object.defineProperty(window, "indexedDB", { value: undefined }));
+  await signIn();
+  assert.equal(await state(), null);
+  assert.match(await page.textContent("#feedback"), /重新整理後需再次登入/);
+  await page.clock.fastForward(idle);
+  await signedOut();
+}
+
 async function check(browser) {
   const { post, sheets } = fixture();
   for (let i = 1; i <= 50; i++) sheets.orders.rows.push(["Member" + String(i).padStart(2, "0"), "", "2025-03"]);
@@ -309,6 +393,7 @@ async function check(browser) {
     sheets.orders.rows.push([id, "", "2025-04"]);
   }
   let suggestionRequests = 0;
+  let loginRequests = 0;
   const buyerQueries = [];
   const context = await browser.newContext({ offline: true, serviceWorkers: "block" });
   const page = await context.newPage();
@@ -328,6 +413,7 @@ async function check(browser) {
       assert.equal(request.resourceType(), "fetch");
       assert.match(request.headers()["content-type"], /^application\/x-www-form-urlencoded/);
       const params = Object.fromEntries(new URLSearchParams(request.postData()));
+      if (params.action === "admin_login") loginRequests++;
       if (params.action === "get_buyer_suggestions") suggestionRequests++;
       if (params.action === "query_orders" && params.mode === "buyer") buyerQueries.push(params.buyerId);
       if (params.action === "save_avatar") {
@@ -361,12 +447,15 @@ async function check(browser) {
   await password.fill("wrong");
   await remember.check();
   assert.equal(await page.isChecked("#remember"), true);
-  await page.click("#login button");
+  await password.press("Enter");
   await page.waitForSelector("#feedback.error");
+  assert.equal(loginRequests, 1);
+  assert.equal(await page.evaluate(() => localStorage.getItem("genki.admin.session")), null);
   assert.equal(await saved(), null);
   await password.fill("0000");
-  await page.click("#login button");
+  await username.press("Enter");
   await checkNavigation(page);
+  assert.equal(loginRequests, 2);
   await checkSuggestions(page);
   await checkOrderReports(page, buyerQueries);
   assert.deepEqual(buyerQueries, ["Mika", "Kuma", "Alice", "ALICE"]);
@@ -408,6 +497,13 @@ async function check(browser) {
   await page.click("#change-password button");
   await page.waitForSelector("#change-password button:enabled");
   await page.reload();
+  await page.waitForSelector("#workspace");
+  assert.equal(await page.textContent("#operator"), "kiki");
+  assert.equal(loginRequests, 2);
+  await page.click("#buyer-ids");
+  await page.waitForSelector("#buyer-suggestions");
+  await page.click("#logout");
+  await page.reload();
   assert.equal(await username.inputValue(), "kiki");
   assert.equal(await password.inputValue(), "test +& password");
   assert.equal(await remember.isChecked(), true);
@@ -427,6 +523,9 @@ async function check(browser) {
   await password.fill("0000");
   await page.click("#login button");
   await checkNavigation(page);
+  await page.reload();
+  await page.waitForSelector("#workspace");
+  assert.equal(loginRequests, 3);
   assert.equal(await page.textContent("#operator"), "Harrison");
   assert.equal(await page.locator("#report-result table").count(), 0);
   await page.fill("#buyer-ids", "小白");
@@ -449,7 +548,9 @@ async function check(browser) {
   assert.equal(await page.locator("#buyer-suggestions li").count(), 0);
   assert.equal(await page.locator("#query-buyer-suggestions li").count(), 0);
   assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes("Member01")), false);
+  await checkSession(page);
   assert.deepEqual(errors, []);
+  console.log("PASS Enter login, reload, idle deadline, background expiry, manual and cross-tab logout");
   console.log("PASS brand navigation, autocomplete, local cache, fixed header coordinates, reports, avatars, HTTP 405, credentials and responsive layout");
 }
 

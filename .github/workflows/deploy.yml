@@ -23,7 +23,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/site"
           cp index.html order.html style.css admin.css config.js orders.js admin.js \
-            buyer-suggestions.js genki-logo.jpg parcel.webp "$RUNNER_TEMP/site/"
+            admin-session.js buyer-suggestions.js genki-logo.jpg parcel.webp "$RUNNER_TEMP/site/"
           mkdir -p "$RUNNER_TEMP/site/assets/avatars"
           cp assets/avatars/*.svg "$RUNNER_TEMP/site/assets/avatars/"
 

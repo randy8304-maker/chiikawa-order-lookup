@@ -6,9 +6,10 @@ const fixture = require("./admin-fixture.cjs");
 const customerUrl = "https://randy8304-maker.github.io/chiikawa-order-lookup/";
 
 async function checkNavigation(page) {
+  const home = page.getByRole("button", { name: "Genki 登單系統" });
   const tab = id => page.click('[aria-controls="' + id + '"]');
   const coordinates = () => page.evaluate(() => {
-    const nodes = document.querySelectorAll(".mast, .brand, .brand-avatar, #operator-avatar, #operator, #logout, .tabs, .tabs button, .customer-link");
+    const nodes = document.querySelectorAll(".mast, .brand, #brand-home, .brand-avatar, #operator-avatar, #operator, #logout, .tabs, .tabs button, .customer-link");
     return Array.from(nodes, node => {
       const { x, y, width, height } = node.getBoundingClientRect();
       return [x, y, width, height];
@@ -16,13 +17,17 @@ async function checkNavigation(page) {
   });
   const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
   await page.waitForSelector("#workspace");
+  assert.equal(await home.getAttribute("type"), "button");
+  assert.equal(await home.getAttribute("title"), "回到新增訂單");
+  const operator = await page.textContent("#operator");
+  const documentStart = await page.evaluate(() => performance.timeOrigin);
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter), "stable");
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY), "scroll");
   for (const width of [320, 375, 390, 560, 561, 761, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate(() => window.scrollTo(0, 0));
     const start = await coordinates();
-    assert.equal(start.length, 11);
+    assert.equal(start.length, 12);
     const link = await page.locator(".customer-link").boundingBox();
     const card = await page.locator("#entry").boundingBox();
     assert.equal(link.x + link.width, card.x + card.width);
@@ -32,6 +37,29 @@ async function checkNavigation(page) {
       assert.deepEqual(await coordinates(), start, width + "px " + id);
       assert.ok(await noOverflow(), width + "px overflow on " + id);
     }
+    if (width !== 390 && width !== 1280) continue;
+    await page.fill("#items [name=name]", "尚未送出的吊飾");
+    for (const action of ["avatar", "title", "Enter", "Space"]) {
+      await tab(action === "title" ? "reports" : "settings");
+      if (action !== "title") {
+        await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+        assert.ok(await page.evaluate(() => window.scrollY > 0));
+      }
+      const before = await home.boundingBox();
+      if (action === "avatar") await home.locator("img").click();
+      else if (action === "title") await home.locator("span").click();
+      else await home.press(action);
+      assert.equal(await page.evaluate(() => window.scrollY), 0);
+      assert.deepEqual(await home.boundingBox(), before);
+      assert.deepEqual(await coordinates(), start, width + "px brand " + action);
+      assert.deepEqual(await page.locator('.tabs [aria-pressed="true"]').allTextContents(), ["新增訂單"]);
+      assert.ok(await page.isVisible("#create-order"));
+      assert.ok(await page.isHidden("#settings") && await page.isHidden("#reports"));
+      assert.equal(await page.inputValue("#items [name=name]"), "尚未送出的吊飾");
+      assert.equal(await page.textContent("#operator"), operator);
+      assert.equal(await page.evaluate(() => performance.timeOrigin), documentStart);
+    }
+    await page.fill("#items [name=name]", "");
   }
 }
 
@@ -348,6 +376,17 @@ async function check(browser) {
   await checkNavigation(page);
   assert.equal(await page.textContent("#operator"), "Harrison");
   assert.equal(await page.locator("#report-result table").count(), 0);
+  await page.fill("#buyer-ids", "小白");
+  await page.fill("#create-order [name=batchName]", "測試批次");
+  await page.fill("#items [name=name]", "已送出的吊飾");
+  await page.click("#create-order [type=submit]");
+  await page.waitForSelector("#receipt");
+  const orderRows = sheets.orders.rows.length;
+  await page.click("#brand-home");
+  assert.ok(await page.isVisible("#create-order") && await page.isHidden("#receipt"));
+  assert.equal(await page.inputValue("#items [name=name]"), "");
+  assert.equal(await page.inputValue("#create-order [name=batchName]"), "測試批次");
+  assert.equal(sheets.orders.rows.length, orderRows);
   await page.click("#buyer-ids");
   await page.waitForSelector("#buyer-suggestions");
   await page.click("#logout");
@@ -355,7 +394,7 @@ async function check(browser) {
   assert.equal(await page.locator("#query-buyer-suggestions li").count(), 0);
   assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes("Member01")), false);
   assert.deepEqual(errors, []);
-  console.log("PASS autocomplete, local cache, fixed header coordinates, reports, avatars, HTTP 405, credentials and responsive layout");
+  console.log("PASS brand navigation, autocomplete, local cache, fixed header coordinates, reports, avatars, HTTP 405, credentials and responsive layout");
 }
 
 (async () => {

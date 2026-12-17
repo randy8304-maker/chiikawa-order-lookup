@@ -196,6 +196,15 @@ function selectTab(button) {
 
 tabs.forEach(tab => tab.addEventListener("click", () => selectTab(tab)));
 
+document.querySelector("#brand-home").addEventListener("click", () => {
+  if (session) {
+    selectTab(tabs[0]);
+    // 只有登記完成的摘要頁需要開新表單，尚未送出的內容原樣保留。
+    if (!receipt.hidden) resetOrder(true);
+  }
+  window.scrollTo(0, 0);
+});
+
 function displaySession() {
   document.querySelector("#login-panel").hidden = Boolean(session);
   document.querySelector("#session").hidden = !session;

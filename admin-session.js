@@ -1,14 +1,9 @@
 "use strict";
 
-// 現有 API 每次操作都需要密碼。工作階段只保存密文，與使用者選填的記住密碼分開。
-function createAdminSession(onEnd) {
-  const storageKey = "genki.admin.session";
-  const idleLimit = 30 * 60 * 1000;
+// 每次寫入產生獨立金鑰。工作階段沿用既有的金鑰名稱，記住密碼使用另一組前綴。
+function createCredentialStore(storageKey, keyPrefix = "") {
   const encoder = new TextEncoder();
-  let active = null;
-  let timer;
 
-  // 每次登入產生一把不可匯出的金鑰，讓同源的後台分頁可在期限內恢復登入。
   function accessKey(mode, operation) {
     return new Promise((resolve, reject) => {
       const request = indexedDB.open("genki.admin", 1);
@@ -42,17 +37,57 @@ function createAdminSession(onEnd) {
     return null;
   }
 
-  function remove(record) {
+  function remove(record = read()) {
     if (!record?.id) return;
     try {
       if (read()?.id === record.id) localStorage.removeItem(storageKey);
     } catch { /* 儲存權限可能已被關閉 */ }
-    accessKey("readwrite", store => store.delete(record.id)).catch(() => {});
+    accessKey("readwrite", store => store.delete(keyPrefix + record.id)).catch(() => {});
   }
+
+  function algorithm(record) {
+    return { name: "AES-GCM", iv: Uint8Array.from(record.iv), additionalData: encoder.encode(keyPrefix + record.username) };
+  }
+
+  async function save({ username, password }, metadata = {}) {
+    const previous = read();
+    const record = { ...metadata, username };
+    try {
+      const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+      record.id = crypto.randomUUID();
+      record.iv = Array.from(crypto.getRandomValues(new Uint8Array(12)));
+      const bytes = await crypto.subtle.encrypt(algorithm(record), key, encoder.encode(password));
+      record.cipher = Array.from(new Uint8Array(bytes));
+      await accessKey("readwrite", store => store.put(key, keyPrefix + record.id));
+      localStorage.setItem(storageKey, JSON.stringify(record));
+      return record;
+    } catch (error) {
+      remove(record);
+      throw error;
+    } finally {
+      remove(previous);
+    }
+  }
+
+  async function decrypt(record) {
+    const key = await accessKey("readonly", store => store.get(keyPrefix + record.id));
+    const bytes = await crypto.subtle.decrypt(algorithm(record), key, Uint8Array.from(record.cipher));
+    return new TextDecoder().decode(bytes);
+  }
+
+  return { read, remove, save, decrypt };
+}
+
+function createAdminSession(onEnd) {
+  const storageKey = "genki.admin.session";
+  const credentials = createCredentialStore(storageKey);
+  const idleLimit = 30 * 60 * 1000;
+  let active = null;
+  let timer;
 
   function clear() {
     clearTimeout(timer);
-    remove(active);
+    credentials.remove(active);
     active = null;
   }
 
@@ -64,7 +99,7 @@ function createAdminSession(onEnd) {
   // 先檢查期限才接受新活動，避免背景分頁計時器暫停後，第一個點擊復活過期登入。
   function check() {
     if (!active) return false;
-    const current = active.id ? read() : active;
+    const current = active.id ? credentials.read() : active;
     const changed = current?.id !== active.id;
     const idle = expired(changed ? active : current);
     if (changed || idle) {
@@ -102,46 +137,31 @@ function createAdminSession(onEnd) {
   window.addEventListener("focus", check);
   document.addEventListener("visibilitychange", check);
 
-  function algorithm(record) {
-    return { name: "AES-GCM", iv: Uint8Array.from(record.iv), additionalData: encoder.encode(record.username) };
-  }
-
-  async function start({ username, password }, features) {
-    const record = { username, ...features, lastActiveAt: Date.now() };
-    const previous = read();
+  async function start(account, features) {
     try {
-      const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-      record.id = crypto.randomUUID();
-      record.iv = Array.from(crypto.getRandomValues(new Uint8Array(12)));
-      record.cipher = Array.from(new Uint8Array(await crypto.subtle.encrypt(algorithm(record), key, encoder.encode(password))));
-      await accessKey("readwrite", store => store.put(key, record.id));
-      localStorage.setItem(storageKey, JSON.stringify(record));
-      active = record;
+      active = await credentials.save(account, { ...features, lastActiveAt: Date.now() });
     } catch {
-      remove(record);
       active = { lastActiveAt: Date.now() };
     }
-    remove(previous);
     schedule();
     return Boolean(active?.id);
   }
 
   async function restore() {
-    const record = read();
+    const record = credentials.read();
     if (!record) return null;
     if (expired(record)) {
-      remove(record);
+      credentials.remove(record);
       onEnd("已閒置 30 分鐘，請重新登入。");
       return null;
     }
     try {
-      const key = await accessKey("readonly", store => store.get(record.id));
-      const bytes = await crypto.subtle.decrypt(algorithm(record), key, Uint8Array.from(record.cipher));
+      const password = await credentials.decrypt(record);
       active = record;
       schedule();
-      if (active) return { ...record, password: new TextDecoder().decode(bytes) };
+      if (active) return { ...record, password };
     } catch {
-      remove(record);
+      credentials.remove(record);
       onEnd("無法恢復登入狀態，請重新登入。");
     }
     return null;

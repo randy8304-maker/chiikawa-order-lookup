@@ -302,6 +302,62 @@ async function checkOrderReports(page, requests) {
   await tab("settings");
 }
 
+const remembered = page => page.evaluate(() => JSON.parse(localStorage.getItem("genki.admin.rememberedPassword")));
+
+async function checkEncryption(page, username, password) {
+  const record = await remembered(page);
+  assert.equal(record.username, username);
+  assert.equal(record.password, undefined);
+  assert.equal(record.iv.length, 12);
+  assert.equal(record.cipher.length, Buffer.byteLength(password) + 16);
+  assert.equal(await page.evaluate(() => localStorage.getItem("genki.admin.password")), null);
+  const keyInfo = await page.evaluate(id => new Promise((resolve, reject) => {
+    const open = indexedDB.open("genki.admin");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const request = db.transaction("keys").objectStore("keys").get("remember:" + id);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const key = request.result;
+        resolve(key && [key.algorithm.name, key.algorithm.length, key.extractable]);
+      };
+      db.close();
+    };
+  }), record.id);
+  assert.deepEqual(keyInfo, ["AES-GCM", 256, false]);
+  return record;
+}
+
+async function checkMigration(page) {
+  const legacy = "舊版密碼 +&測試";
+  await page.evaluate(password => {
+    localStorage.setItem("genki.admin.username", "kiki");
+    localStorage.setItem("genki.admin.password", password);
+  }, legacy);
+  await page.reload();
+  await page.waitForSelector("#login-panel");
+  await checkEncryption(page, "kiki", legacy);
+  assert.equal(await page.evaluate(s => JSON.stringify(localStorage).includes(s), legacy), false);
+  await page.reload();
+  await page.waitForSelector("#login-panel");
+  assert.equal(await page.inputValue("#login [name=password]"), legacy);
+  assert.ok(await page.isChecked("#remember-password"));
+  await page.evaluate(() => {
+    const key = "genki.admin.rememberedPassword";
+    const record = JSON.parse(localStorage.getItem(key));
+    record.cipher[0] ^= 1;
+    localStorage.setItem(key, JSON.stringify(record));
+  });
+  await page.reload();
+  await page.waitForSelector("#login-panel");
+  assert.equal(await page.inputValue("#login [name=password]"), "");
+  assert.equal(await remembered(page), null);
+  assert.equal(await page.isChecked("#remember-password"), false);
+  await page.uncheck("#remember");
+  await page.reload();
+}
+
 async function checkSession(page) {
   const state = () => page.evaluate(() => JSON.parse(localStorage.getItem("genki.admin.session")));
   const idle = 30 * 60 * 1000;
@@ -325,8 +381,11 @@ async function checkSession(page) {
   await page.clock.install({ time: new Date("2026-12-17T01:00:00Z") });
   await page.clock.pauseAt(new Date("2026-12-17T01:01:00Z"));
   await page.reload();
+  await page.check("#remember-password");
   await signIn();
   const initial = await state();
+  const encrypted = await checkEncryption(page, "Harrison", "0000");
+  assert.notEqual(encrypted.id, initial.id);
   assert.equal(initial.username, "Harrison");
   assert.ok(Number.isSafeInteger(initial.lastActiveAt));
   assert.equal(initial.password, undefined);
@@ -344,6 +403,12 @@ async function checkSession(page) {
   await page.clock.fastForward(1);
   await signedOut();
   assert.match(await page.textContent("#feedback"), /閒置 30 分鐘/);
+  assert.deepEqual(await remembered(page), encrypted);
+  await page.reload();
+  await page.waitForSelector("#login-panel");
+  assert.equal(await page.inputValue("#login [name=password]"), "0000");
+  await page.uncheck("#remember");
+  assert.equal(await remembered(page), null);
 
   // 模擬背景分頁的計時器未執行就收到操作，不能因此延長過期的登入。
   await signIn();
@@ -379,8 +444,11 @@ async function checkSession(page) {
 
   // 無法保存金鑰時只維持本頁登入，仍受閒置期限限制。
   await page.evaluate(() => Object.defineProperty(window, "indexedDB", { value: undefined }));
+  await page.check("#remember-password");
   await signIn();
   assert.equal(await state(), null);
+  assert.equal(await remembered(page), null);
+  assert.equal(await page.evaluate(() => localStorage.getItem("genki.admin.password")), null);
   assert.match(await page.textContent("#feedback"), /重新整理後需再次登入/);
   await page.clock.fastForward(idle);
   await signedOut();
@@ -435,9 +503,9 @@ async function check(browser) {
   const username = page.locator("#login [name=username]");
   const password = page.locator("#login [name=password]");
   const remember = page.locator("#remember-password");
-  const saved = () => page.evaluate(() => localStorage.getItem("genki.admin.password"));
   await page.goto(origin + "/order.html");
   assert.ok(await page.isHidden(".tabs"));
+  await checkMigration(page);
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
@@ -451,7 +519,7 @@ async function check(browser) {
   await page.waitForSelector("#feedback.error");
   assert.equal(loginRequests, 1);
   assert.equal(await page.evaluate(() => localStorage.getItem("genki.admin.session")), null);
-  assert.equal(await saved(), null);
+  assert.equal(await remembered(page), null);
   await password.fill("0000");
   await username.press("Enter");
   await checkNavigation(page);
@@ -460,7 +528,7 @@ async function check(browser) {
   await checkOrderReports(page, buyerQueries);
   assert.deepEqual(buyerQueries, ["Mika", "Kuma", "Alice", "ALICE"]);
   assert.equal(suggestionRequests, 1);
-  assert.equal(await saved(), "0000");
+  const firstPassword = await checkEncryption(page, "kiki", "0000");
   assert.equal(await page.locator("#save-avatar").evaluate(b => b.type === "button" && !b.form), true);
   await page.evaluate(() => {
     window.submitCount = 0;
@@ -496,6 +564,10 @@ async function check(browser) {
   await page.fill("[name=confirmation]", "test +& password");
   await page.click("#change-password button");
   await page.waitForSelector("#change-password button:enabled");
+  const updated = await checkEncryption(page, "kiki", "test +& password");
+  assert.notEqual(updated.id, firstPassword.id);
+  assert.notDeepEqual(updated.iv, firstPassword.iv);
+  assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes("test +& password")), false);
   await page.reload();
   await page.waitForSelector("#workspace");
   assert.equal(await page.textContent("#operator"), "kiki");
@@ -504,14 +576,16 @@ async function check(browser) {
   await page.waitForSelector("#buyer-suggestions");
   await page.click("#logout");
   await page.reload();
+  await page.waitForSelector("#login-panel");
   assert.equal(await username.inputValue(), "kiki");
   assert.equal(await password.inputValue(), "test +& password");
   assert.equal(await remember.isChecked(), true);
   await username.fill("Harrison");
   assert.equal(await password.inputValue(), "");
   await page.reload();
+  await page.waitForSelector("#login-panel");
   await remember.uncheck();
-  assert.equal(await saved(), null);
+  assert.equal(await remembered(page), null);
   await page.reload();
   assert.equal(await username.inputValue(), "kiki");
   assert.equal(await password.inputValue(), "");
@@ -550,6 +624,7 @@ async function check(browser) {
   assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes("Member01")), false);
   await checkSession(page);
   assert.deepEqual(errors, []);
+  console.log("PASS AES-GCM, legacy migration, tamper detection, password rotation and independent session expiry");
   console.log("PASS Enter login, reload, idle deadline, background expiry, manual and cross-tab logout");
   console.log("PASS brand navigation, autocomplete, local cache, fixed header coordinates, reports, avatars, HTTP 405, credentials and responsive layout");
 }

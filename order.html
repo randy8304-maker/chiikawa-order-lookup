@@ -12,8 +12,8 @@
   <link rel="stylesheet" href="./admin.css?v=sticky-tabs-1">
   <script defer src="./config.js"></script>
   <script defer src="./buyer-suggestions.js?v=buyer-suggestions-2"></script>
-  <script defer src="./admin-session.js?v=session-1"></script>
-  <script defer src="./admin.js?v=session-1"></script>
+  <script defer src="./admin-session.js?v=encrypted-login-1"></script>
+  <script defer src="./admin.js?v=encrypted-login-1"></script>
 </head>
 <body>
   <header class="mast">
@@ -52,7 +52,7 @@
         <div class="remember-options">
           <label class="check"><input type="checkbox" id="remember">在此裝置記住帳號</label>
           <label class="check"><input type="checkbox" id="remember-password" aria-describedby="password-note">記住密碼</label>
-          <p id="password-note">密碼會以明文存於此瀏覽器，請只在私人裝置勾選。</p>
+          <p id="password-note">密碼會加密保存在此瀏覽器，開啟登入頁時會自動填入。請只在私人裝置勾選。</p>
         </div>
         <button class="primary" type="submit">登入</button>
       </form>

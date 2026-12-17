@@ -20,7 +20,8 @@ const feedback = document.querySelector("#feedback");
 const tabs = document.querySelectorAll(".tabs button");
 const receipt = document.querySelector("#receipt");
 const rememberedKey = "genki.admin.username";
-const passwordKey = "genki.admin.password";
+const legacyPasswordKey = "genki.admin.password";
+const rememberedPassword = createCredentialStore("genki.admin.rememberedPassword", "remember:");
 const adminSession = createAdminSession(logout);
 const currency = new Intl.NumberFormat("zh-TW", { style: "currency", currency: "TWD" });
 let session = null;
@@ -132,30 +133,52 @@ avatarFile.addEventListener("change", async () => {
   }
 });
 
-function saveLogin() {
+async function saveLogin(account) {
   try {
-    // 先移除上一組密碼，避免切換帳號時配對到舊密碼。
-    localStorage.removeItem(passwordKey);
-    if (remember.checked) localStorage.setItem(rememberedKey, session.username);
+    localStorage.removeItem(legacyPasswordKey);
+    if (remember.checked) localStorage.setItem(rememberedKey, account.username);
     else localStorage.removeItem(rememberedKey);
-    if (remember.checked && rememberPassword.checked) localStorage.setItem(passwordKey, session.password);
+    if (remember.checked && rememberPassword.checked) await rememberedPassword.save(account);
+    else rememberedPassword.remove();
+    return "";
   } catch {
-    message("此瀏覽器無法儲存登入偏好，請確認儲存權限。");
+    rememberPassword.checked = false;
+    return "此瀏覽器無法儲存登入偏好，請確認儲存權限。";
   }
 }
 
 let autofilledFor = "";
-try {
-  login.elements.username.value = localStorage.getItem(rememberedKey) || "";
-  remember.checked = Boolean(login.elements.username.value);
-  if (remember.checked) {
-    login.elements.password.value = localStorage.getItem(passwordKey) || "";
-    rememberPassword.checked = Boolean(login.elements.password.value);
-    if (rememberPassword.checked) autofilledFor = login.elements.username.value.toLowerCase();
+async function restoreLogin() {
+  let legacy, username;
+  try {
+    // 先刪除舊版明文，再嘗試轉存。即使加密失敗也不寫回明文。
+    legacy = localStorage.getItem(legacyPasswordKey);
+    localStorage.removeItem(legacyPasswordKey);
+    username = localStorage.getItem(rememberedKey) || "";
+  } catch {
+    remember.disabled = true;
+    rememberPassword.disabled = true;
+    return;
   }
-} catch {
-  remember.disabled = true;
-  rememberPassword.disabled = true;
+  login.elements.username.value = username;
+  remember.checked = Boolean(username);
+  const record = rememberedPassword.read();
+  try {
+    if (username && legacy) {
+      await rememberedPassword.save({ username, password: legacy });
+      login.elements.password.value = legacy;
+    } else if (username && record?.username === username) {
+      login.elements.password.value = await rememberedPassword.decrypt(record);
+    } else {
+      rememberedPassword.remove(record);
+      return;
+    }
+    rememberPassword.checked = true;
+    autofilledFor = username.toLowerCase();
+  } catch {
+    rememberedPassword.remove(record);
+    message("無法讀取已記住的密碼，請重新輸入。", true);
+  }
 }
 
 function forgetPassword() {
@@ -163,7 +186,8 @@ function forgetPassword() {
   if (autofilledFor) login.elements.password.value = "";
   autofilledFor = "";
   try {
-    localStorage.removeItem(passwordKey);
+    localStorage.removeItem(legacyPasswordKey);
+    rememberedPassword.remove();
     if (!remember.checked) localStorage.removeItem(rememberedKey);
   } catch {
     message("無法清除登入紀錄，請檢查瀏覽器儲存權限。", true);
@@ -553,12 +577,13 @@ function enterWorkspace(data, password) {
 const persistenceWarning = "瀏覽器無法保存工作階段，重新整理後需再次登入。";
 onSubmit(login, async fields => {
   const data = await send("admin_login", fields);
-  const saved = await adminSession.start({ username: data.username, password: fields.password }, {
+  const account = { username: data.username, password: fields.password };
+  const saved = await adminSession.start(account, {
     supportsBatchName: data.supportsBatchName === true, avatarSync: typeof data.avatar === "string",
   });
+  const warning = await saveLogin(account);
   enterWorkspace(data, fields.password);
-  saveLogin();
-  if (!saved) message(persistenceWarning);
+  if (!saved || warning) message((saved ? "" : persistenceWarning) + warning);
 });
 
 onSubmit(avatarForm, async () => {
@@ -623,8 +648,8 @@ onSubmit(change, async ({ oldPassword, newPassword, confirmation }) => {
   message("密碼已更新。" + (saved ? "" : persistenceWarning), false, change);
   try {
     if (rememberPassword.checked && localStorage.getItem(rememberedKey) === session.username &&
-        localStorage.getItem(passwordKey) === oldPassword) {
-      localStorage.setItem(passwordKey, newPassword);
+        rememberedPassword.read()?.username === session.username) {
+      await rememberedPassword.save(session);
     }
   } catch {
     message("密碼已更新，但瀏覽器無法更新儲存的密碼。", true, change);
@@ -638,7 +663,7 @@ onSubmit(add, async fields => {
 });
 
 history.scrollRestoration = "manual";
-adminSession.restore().then(saved => {
+restoreLogin().then(() => adminSession.restore()).then(saved => {
   if (saved) {
     enterWorkspace({
       username: saved.username, supportsBatchName: saved.supportsBatchName,

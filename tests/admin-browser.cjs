@@ -27,11 +27,24 @@ async function checkNavigation(page) {
   const documentStart = await page.evaluate(() => performance.timeOrigin);
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter), "stable");
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY), "scroll");
-  for (const width of [320, 375, 390, 560, 561, 761, 1280]) {
+  for (const width of [320, 360, 375, 390, 430, 560, 561, 761, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate(() => window.scrollTo(0, 0));
     const start = await coordinates();
     assert.equal(start.length, 13);
+    const brand = await home.boundingBox();
+    const profile = await account.boundingBox();
+    const logout = await page.locator("#logout").boundingBox();
+    for (const control of [profile, logout]) {
+      assert.ok(Math.abs(control.y + control.height / 2 - brand.y - brand.height / 2) < 1, width + "px single row");
+    }
+    assert.ok(brand.x + brand.width <= profile.x && profile.x + profile.width <= logout.x);
+    assert.ok(await home.locator("span").evaluate(node => node.scrollWidth <= node.clientWidth));
+    assert.equal(await page.isVisible("#operator-label"), width > 560);
+    if (width <= 560) {
+      assert.ok(profile.width >= 44 && profile.height >= 44 && logout.height >= 44);
+      assert.ok(await account.locator("img").isVisible());
+    }
     const link = await page.locator(".customer-link").boundingBox();
     const card = await page.locator("#entry").boundingBox();
     assert.equal(link.x + link.width, card.x + card.width);
@@ -41,7 +54,7 @@ async function checkNavigation(page) {
       assert.deepEqual(await coordinates(), start, width + "px " + id);
       assert.ok(await noOverflow(), width + "px overflow on " + id);
     }
-    if (width !== 390 && width !== 1280) continue;
+    if (![320, 390, 1280].includes(width)) continue;
     await page.fill("#items [name=name]", "尚未送出的吊飾");
     for (const action of ["avatar", "title", "Enter", "Space"]) {
       if (action === "title") await tab("reports");
@@ -52,6 +65,7 @@ async function checkNavigation(page) {
       }
       const accountBefore = await account.boundingBox();
       if (action === "avatar") await account.locator("img").click();
+      else if (action === "title" && width <= 560) await account.click();
       else if (action === "title") await account.locator("#operator").click();
       else await account.press(action);
       assert.equal(await page.evaluate(() => window.scrollY), 0);
@@ -407,9 +421,11 @@ async function check(browser) {
   assert.equal(await page.inputValue("#items [name=name]"), "");
   assert.equal(await page.inputValue("#create-order [name=batchName]"), "測試批次");
   assert.equal(sheets.orders.rows.length, orderRows);
+  await page.setViewportSize({ width: 320, height: 720 });
   await page.click("#buyer-ids");
   await page.waitForSelector("#buyer-suggestions");
   await page.click("#logout");
+  assert.ok(await page.isVisible("#login-panel") && await page.isHidden("#session"));
   assert.equal(await page.locator("#buyer-suggestions li").count(), 0);
   assert.equal(await page.locator("#query-buyer-suggestions li").count(), 0);
   assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes("Member01")), false);

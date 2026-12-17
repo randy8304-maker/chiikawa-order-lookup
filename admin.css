@@ -257,15 +257,22 @@ button:disabled { opacity: .65; cursor: wait; }
   output { padding: 0; margin: 0; }
 }
 @media (max-width: 560px) {
-  html { scroll-padding-top: 130px; }
-  .bar.wrap { row-gap: 8px; }
+  html { scroll-padding-top: 76px; }
+  .bar.wrap { flex-wrap: nowrap; gap: 8px; padding-block: 9px; }
+  .brand { flex-shrink: 1; min-width: 0; }
+  #brand-home { min-height: 44px; }
+  #brand-home span { overflow: hidden; text-overflow: ellipsis; }
+  #session { gap: 6px; font-size: .9rem; }
+  #operator-label { display: none; }
+  #account-settings { width: 44px; height: 44px; justify-content: center; }
+  #operator-avatar { margin-right: 0; }
+  #logout { min-height: 44px; padding-inline: 10px; border-radius: 12px; background: #fff3f7; }
   #buyer-ids { min-height: 82px; }
   #batch-filter { grid-template-columns: minmax(0, 1fr); }
   .report-modes { width: 100%; }
   .report-modes button { flex: auto; font-size: .86rem; padding-inline: 3px; white-space: nowrap; }
   .report-summary dl div { padding: 10px; }
   .report-summary dd { font-size: 1rem; }
-  #session { gap: 9px; font-size: .9rem; }
   #presets { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 310px; }
   .upload { align-items: flex-start; flex-direction: column; gap: 8px; }
   #settings .primary { width: 100%; }
@@ -284,6 +291,8 @@ button:disabled { opacity: .65; cursor: wait; }
   #next { width: 100%; }
 }
 @media (max-width: 374px) {
+  .brand { gap: 6px; font-size: .94rem; }
+  .brand-avatar { width: 34px; height: 34px; }
   .tabs button, .customer-link { font-size: .81rem; padding-inline: 2px; min-height: 44px; }
   .customer-link { padding-inline: 5px; }
 }
